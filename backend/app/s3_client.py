@@ -1,5 +1,6 @@
-"""S3-compatible object storage client (works with MinIO, Cloudflare R2,
-Hetzner Object Storage, AWS S3, ...) via a configurable boto3 endpoint.
+"""S3-compatible object storage client (works with RustFS, MinIO,
+Cloudflare R2, Hetzner Object Storage, AWS S3, ...) via a configurable
+boto3 endpoint.
 """
 
 import logging
@@ -18,12 +19,32 @@ def get_client():
     """Build a boto3 S3 client pointed at the configured endpoint.
 
     Credentials and endpoint come exclusively from environment-derived
-    config (never from request input) and are never logged.
+    config (never from request input) and are never logged. Used for
+    everything except presigning (see `get_public_client`).
     """
+    return _build_client(config.S3_ENDPOINT_URL)
+
+
+def get_public_client():
+    """Build a boto3 S3 client pointed at the *public-facing* endpoint,
+    used exclusively for `generate_presigned_url`.
+
+    This must be a distinct client from `get_client()`: SigV4 presigning
+    signs the request's Host header, so a URL signed against an
+    internal-only hostname (e.g. Docker Compose's `rustfs:9000`) cannot be
+    rewritten to a browser-reachable host afterwards without invalidating
+    the signature. Falls back to S3_ENDPOINT_URL when
+    S3_PUBLIC_ENDPOINT_URL isn't set (e.g. non-Docker setups where the
+    worker and the browser reach S3 the same way).
+    """
+    return _build_client(config.S3_PUBLIC_ENDPOINT_URL or config.S3_ENDPOINT_URL)
+
+
+def _build_client(endpoint_url: str):
     addressing_style = "path" if config.S3_USE_PATH_STYLE else "auto"
     return boto3.client(
         "s3",
-        endpoint_url=config.S3_ENDPOINT_URL,
+        endpoint_url=endpoint_url,
         aws_access_key_id=config.S3_ACCESS_KEY,
         aws_secret_access_key=config.S3_SECRET_KEY,
         region_name=config.S3_REGION,
@@ -53,8 +74,9 @@ def upload_file(local_path: str, object_key: str, client=None) -> None:
 
 
 def generate_presigned_url(object_key: str, client=None, expires_in: int = None) -> str:
-    """Return a time-limited GET URL for `object_key`."""
-    client = client or get_client()
+    """Return a time-limited GET URL for `object_key`, signed against the
+    public-facing endpoint so the link resolves from the browser."""
+    client = client or get_public_client()
     expires_in = expires_in or config.S3_PRESIGNED_URL_EXPIRY
     return client.generate_presigned_url(
         "get_object",

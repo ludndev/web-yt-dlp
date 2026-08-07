@@ -8,44 +8,54 @@ your own trusted network/server.
 
 ## How it works
 
+nginx is the single entry point (`127.0.0.1:8080`) and routes purely by
+path — everything else in `docker-compose.yml` is unreachable from
+outside the docker network:
+
 ```
- Browser                Flask API              Celery worker            Redis                S3 / MinIO         Telegram
-   │  POST /api/download    │                         │                    │                       │                  │
-   ├───────────────────────►│  validate URL           │                    │                       │                  │
-   │                        ├────────────────────────►│ create task record │                       │                  │
-   │  202 {task_id}         │                         ├───────────────────►│                       │                  │
-   │◄───────────────────────┤                         │                    │                       │                  │
-   │                        │                         │ yt-dlp download    │                       │                  │
-   │  GET /api/stream/:id   │                         │ (progress_hooks)   │                       │                  │
-   ├───────────────────────►│  poll task record        ├───────────────────►│                       │                  │
-   │  SSE: status/%/speed   │◄────────────────────────┤                    │                       │                  │
-   │◄───────────────────────┤                         │ upload to bucket   │                       │                  │
-   │                        │                         ├─────────────────────────────────────────────►│                  │
-   │                        │                         │ delete local file  │                       │                  │
-   │                        │                         │ notify (optional)  │                       │                  │
-   │                        │                         ├─────────────────────────────────────────────────────────────────►│
-   │  SSE: done + link      │                         │                    │                       │                  │
-   │◄───────────────────────┤                         │                    │                       │                  │
+                    ┌────────────────────────── nginx :8080 ──────────────────────────┐
+                    │        /            /api/*                    /storage/*        │
+ Browser ──────────►│        │              │                            │            │
+                    └────────┼──────────────┼────────────────────────────┼────────────┘
+                              ▼              ▼                            ▼
+                         frontend        backend (Flask)               RustFS
+                        (Next.js)             │                    (S3-compatible)
+                                               │                            ▲
+                                               ▼                            │
+                                          Celery worker ────── yt-dlp ──────┤
+                                               │                    upload after
+                                               ▼                      download
+                                             Redis                         │
+                                        (task state,               delete local
+                                         rate limit)                  file always
+                                               │
+                                               ▼ (optional)
+                                           Telegram
 ```
 
-1. The browser posts a URL to the Flask API, which validates it and
+1. The browser posts a URL to `POST /api/download`, which validates it and
    enqueues a Celery task, returning a `task_id` immediately.
 2. A Celery worker downloads the video via yt-dlp's Python API (never a
    shell), reporting progress through `progress_hooks` into a Redis hash.
-3. The frontend opens a Server-Sent Events (SSE) connection and renders
-   live status/percent/speed/ETA.
+3. The frontend opens a Server-Sent Events (SSE) connection to
+   `/api/stream/:id` and renders live status/percent/speed/ETA.
 4. On completion the worker uploads the file to the configured S3-compatible
    bucket, deletes the local copy (always, even on failure), and — if
    requested — fires a best-effort Telegram notification.
-5. The frontend shows a signed download link once the task reaches `done`.
+5. The frontend shows a signed download link once the task reaches `done`
+   — the link itself also goes through nginx, at `/storage/...`.
 
 ## Stack
 
 - **Backend**: Flask + Celery + Redis (broker and task-state store)
 - **Downloader**: `yt-dlp`, run only inside Celery workers
-- **Storage**: any S3-compatible endpoint via `boto3` (MinIO by default,
-  also works with Cloudflare R2, Hetzner Object Storage, AWS S3, ...)
+- **Storage**: any S3-compatible endpoint via `boto3` (RustFS by default,
+  also works with MinIO, Cloudflare R2, Hetzner Object Storage, AWS S3, ...)
 - **Frontend**: Next.js (App Router) + Tailwind CSS + shadcn/ui-style components
+- **Reverse proxy**: nginx — single entry point on `127.0.0.1:8080`,
+  routes `/` to the frontend, `/api/` to the backend, `/storage/` to
+  object storage
+- **API docs**: OpenAPI 3.0 spec + Swagger UI at `/api/docs`
 - **Notifications**: Telegram Bot API (optional)
 
 ## Quickstart
@@ -57,13 +67,15 @@ make up
 ```
 
 This copies `.env.example` to `.env` (if missing), builds all images, and
-starts everything:
+starts everything behind a single port:
 
-- Frontend: http://localhost:3000
-- Backend API: http://localhost:8000
-- MinIO console: http://localhost:9001 (`minioadmin` / `minioadmin` by default)
+- App: http://localhost:8080 (nginx: frontend at `/`, API at `/api`, S3
+  downloads at `/storage`)
+- API docs (Swagger UI): http://localhost:8080/api/docs
+- RustFS console: http://localhost:9001 (`rustfsadmin` / `rustfsadmin` by
+  default, bound to `127.0.0.1` only - see [Security notes](#security-notes))
 
-The `downloads` bucket is created automatically on first start — nothing
+The `storage` bucket is created automatically on first start — nothing
 to configure. Paste a video URL in the frontend and go.
 
 Other commands:
@@ -85,14 +97,17 @@ full list with defaults). Nothing is required to get started locally.
 | Variable | Default | Purpose |
 |---|---|---|
 | `REDIS_URL` | `redis://redis:6379/0` | Broker + task-state store |
-| `S3_ENDPOINT_URL` | `http://minio:9000` | Any S3-compatible endpoint |
-| `S3_BUCKET` | `downloads` | Bucket for finished downloads |
-| `S3_ACCESS_KEY` / `S3_SECRET_KEY` | `minioadmin` / `minioadmin` | Storage credentials |
-| `S3_PRESIGNED_URL_EXPIRY` | `86400` | Seconds a download link stays valid |
+| `S3_ENDPOINT_URL` | `http://rustfs:9000` | S3 endpoint the backend/worker use internally |
+| `S3_PUBLIC_ENDPOINT_URL` | `http://localhost:8080` | S3 endpoint used only to *sign* the download link handed to the browser - must be reachable from wherever the browser runs. In docker-compose this is nginx (`/storage`, see [How it works](#how-it-works)), not RustFS directly. Defaults to `S3_ENDPOINT_URL` if unset |
+| `S3_BUCKET` | `storage` | Bucket for finished downloads. Also the `/storage` path segment browsers request through nginx - see `nginx/nginx.conf` if you ever rename it |
+| `S3_ACCESS_KEY` / `S3_SECRET_KEY` | `rustfsadmin` / `rustfsadmin` | Storage credentials |
+| `S3_PRESIGNED_URL_EXPIRY` | `86400` | Seconds a download *link* stays valid - the underlying object is **not** deleted when this expires, see [Security notes](#security-notes) |
 | `DOWNLOAD_DIR` | `/data/downloads` | Local scratch space before upload |
 | `MAX_FILE_SIZE` | `2147483648` (2GB) | Max accepted download size, `0` = unlimited |
 | `TELEGRAM_BOT_TOKEN` / `TELEGRAM_CHAT_ID` | *(empty)* | Optional; notifications stay disabled until both are set |
-| `CORS_ORIGINS` | `http://localhost:3000` | Comma-separated origins allowed to call the API |
+| `CORS_ORIGINS` | `http://localhost:3000,http://localhost:8080` | Comma-separated origins allowed to call the API. `:8080` covers nginx (same-origin in practice); `:3000` covers running the frontend dev server directly against a locally-run backend |
+| `DOWNLOAD_RATE_LIMIT` | `10` | Max `POST /api/download` requests per client IP per window, `0` = unlimited |
+| `DOWNLOAD_RATE_LIMIT_WINDOW_SECONDS` | `60` | Window size (seconds) for the rate limit above |
 
 ### Telegram notifications
 
@@ -105,13 +120,20 @@ raised).
 
 ## API
 
+Interactive docs (Swagger UI): http://localhost:8080/api/docs, backed by
+a static OpenAPI 3.0 spec at `/api/openapi.json` (`backend/app/openapi.py`
+- hand-written, kept in sync with `backend/app/routes.py` by hand rather
+than generated, since the API is small and doesn't use a schema library).
+
 | Endpoint | Description |
 |---|---|
-| `POST /api/download` | `{ "url": "...", "notify_telegram": false }` → `202 { "task_id": "..." }` |
+| `POST /api/download` | `{ "url": "...", "notify_telegram": false }` → `202 { "task_id": "..." }` (or `429` if rate-limited) |
 | `GET /api/status/<task_id>` | Current task state as JSON |
 | `GET /api/stream/<task_id>` | Server-Sent Events stream of task state until `done`/`failed` |
 | `GET /api/config` | Non-secret config the frontend needs (e.g. is Telegram enabled) |
 | `GET /api/health` | Liveness check |
+| `GET /api/docs` | Swagger UI |
+| `GET /api/openapi.json` | Raw OpenAPI 3.0 spec |
 
 Task states: `pending` → `downloading` → `uploading` → `done` / `failed`.
 
@@ -123,7 +145,7 @@ Backend (outside Docker):
 cd backend
 pip install -r requirements-dev.txt
 python -m pytest -v          # tests (Redis/yt-dlp/boto3/Telegram all mocked, no infra needed)
-FLASK_APP=wsgi.py flask run  # requires a running Redis + MinIO
+FLASK_APP=wsgi.py flask run  # requires a running Redis + RustFS (or any S3-compatible store)
 ```
 
 Frontend:
@@ -152,9 +174,15 @@ npm run dev
   SSRF-via-redirect. Closing that fully needs an egress allowlist/proxy at
   the network level, which is out of scope for this app's code.
 - `MAX_FILE_SIZE` is enforced from the progress hook (checked against
-  bytes actually written), not just yt-dlp's built-in `max_filesize`
-  option, since the latter only checks a known `Content-Length` up front
-  and doesn't catch chunked/fragmented (e.g. HLS) downloads.
+  bytes actually written, summed across every file yt-dlp downloads for
+  the task — not just whichever one is currently in flight, since the
+  default `bestvideo+bestaudio` format selection downloads video and
+  audio as two separate files with independent byte counters), not just
+  yt-dlp's built-in `max_filesize` option, since the latter only checks a
+  known `Content-Length` up front and doesn't catch chunked/fragmented
+  (e.g. HLS) downloads. A final `os.path.getsize()` check runs as a
+  backstop immediately before upload, in case anything upstream of it
+  (e.g. ffmpeg's merge step) still produced an oversized file.
 - S3 and Telegram credentials are read only from environment variables,
   never logged, and never returned to the frontend. Telegram error
   logging redacts the bot token, which `requests` exceptions would
@@ -168,7 +196,43 @@ npm run dev
   its task directory is orphaned on disk — there's no periodic reaper.
   For long-running deployments, consider a cron/Celery-beat job that
   clears subdirectories of `DOWNLOAD_DIR` older than the task TTL.
+- **Uploaded S3 objects are never deleted automatically.**
+  `S3_PRESIGNED_URL_EXPIRY` only expires the *link* handed to the
+  browser — the object itself stays in the bucket indefinitely. For any
+  deployment that runs for a while, set up a bucket lifecycle rule (most
+  S3-compatible stores, including MinIO, support this) or a periodic
+  sweeper to reclaim storage; this app doesn't ship one.
 - Each open SSE connection (`/api/stream/<id>`) holds one gunicorn thread
   for its whole lifetime (a blocking poll loop, not async I/O) — size
   `--threads` in `backend/Dockerfile` to the deployment's expected number
-  of concurrent viewers.
+  of concurrent viewers. A periodic `: ping` heartbeat comment is sent
+  even while a task's status is unchanged (e.g. still queued), so an
+  abandoned/disconnected client is noticed (and its thread freed) via a
+  failed write instead of holding the thread until
+  `_SSE_MAX_DURATION_SECONDS` (6h).
+- `POST /api/download` is rate-limited per client IP (fixed window via
+  Redis, `DOWNLOAD_RATE_LIMIT` / `DOWNLOAD_RATE_LIMIT_WINDOW_SECONDS`) —
+  there's still no auth, but this stops trivial abuse (unbounded Celery
+  jobs / downloads / Telegram notifications from a single client).
+- Internal exception details (filesystem paths, S3 endpoint/bucket
+  names, stack traces) are always logged server-side but never returned
+  to API clients verbatim. Only a small, deliberately-authored set of
+  exception messages (yt-dlp's own user-facing errors, and this app's own
+  size-limit/download-failed errors) is surfaced through
+  `/api/status`/`/api/stream`; anything else becomes a generic
+  "internal error" message.
+- **Everything is bound to `127.0.0.1` by default.** nginx (`8080`) is the
+  only intended entry point; the frontend and backend containers don't
+  publish a host port at all (only reachable through nginx or the docker
+  network). RustFS's API (`9000`) and console (`9001`) are also loopback-
+  only, kept as direct ports alongside the `/storage` nginx route for
+  local admin/debugging (`mc`, the console UI) - RustFS ships with
+  well-known default `rustfsadmin`/`rustfsadmin` credentials, so change
+  `S3_ACCESS_KEY`/`S3_SECRET_KEY` before exposing any of this beyond your
+  own machine (e.g. binding nginx wider to reach it from another host).
+- **nginx and SigV4**: presigned S3 URLs are signed over the exact
+  request path and Host header. The `/storage/` nginx location forwards
+  to RustFS byte-for-byte unmodified (no rewrite) specifically so those
+  signatures stay valid - see the comment in `nginx/nginx.conf`. This
+  only works because `S3_BUCKET` is itself named `storage`, matching the
+  path prefix; renaming one without the other breaks download links.

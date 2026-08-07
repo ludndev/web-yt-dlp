@@ -20,6 +20,16 @@ interface TaskCardProps {
   url: string;
 }
 
+// EventSource reconnects automatically on a transient network blip -
+// unless the caller calls close(), which permanently gives up. A single
+// `onerror` firing doesn't distinguish "the browser will retry this in a
+// second" from "this connection is truly dead", so closing on the very
+// first error would turn every brief hiccup (a backend redeploy, a proxy
+// blip) into a card stuck at its last known percent forever. Only give up
+// after several consecutive errors with no successful message between
+// them.
+const MAX_CONSECUTIVE_ERRORS = 5;
+
 export function TaskCard({ taskId, url }: TaskCardProps) {
   const [task, setTask] = useState<TaskStatus | null>(null);
   const [connectionError, setConnectionError] = useState(false);
@@ -28,8 +38,11 @@ export function TaskCard({ taskId, url }: TaskCardProps) {
   useEffect(() => {
     const source = new EventSource(streamUrl(taskId));
     sourceRef.current = source;
+    let consecutiveErrors = 0;
 
     source.onmessage = (event) => {
+      consecutiveErrors = 0;
+      setConnectionError(false);
       const data = JSON.parse(event.data) as TaskStatus & { error?: string };
       setTask(data as TaskStatus);
       if (data.status === "done" || data.status === "failed") {
@@ -38,8 +51,14 @@ export function TaskCard({ taskId, url }: TaskCardProps) {
     };
 
     source.onerror = () => {
-      setConnectionError(true);
-      source.close();
+      consecutiveErrors += 1;
+      if (consecutiveErrors >= MAX_CONSECUTIVE_ERRORS) {
+        setConnectionError(true);
+        source.close();
+      }
+      // Otherwise: let EventSource's built-in auto-reconnect run. It only
+      // fires onerror again if the retry itself fails, so this naturally
+      // recovers from brief drops without any action here.
     };
 
     return () => {

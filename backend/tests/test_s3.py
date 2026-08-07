@@ -74,3 +74,45 @@ def test_generate_presigned_url_uses_configured_expiry(mocker):
 def test_build_object_key_strips_directories():
     assert s3_client.build_object_key("task-1", "../../etc/passwd") == "task-1/passwd"
     assert s3_client.build_object_key("task-1", "video.mp4") == "task-1/video.mp4"
+
+
+def test_generate_presigned_url_signs_against_public_endpoint(mocker, monkeypatch):
+    """The link handed to the browser must be signed against the
+    public-facing endpoint, not the internal one the worker uses to talk
+    to S3 - those can differ (e.g. docker-compose's `rustfs:9000` vs
+    `localhost:9000`), and SigV4 signs the Host header, so a URL signed
+    against the wrong host can't just be string-rewritten afterwards."""
+    monkeypatch.setattr(s3_client.config, "S3_ENDPOINT_URL", "http://rustfs:9000")
+    monkeypatch.setattr(s3_client.config, "S3_PUBLIC_ENDPOINT_URL", "http://localhost:9000")
+
+    build_client = mocker.patch("app.s3_client._build_client")
+
+    s3_client.get_client()
+    s3_client.get_public_client()
+
+    build_client.assert_any_call("http://rustfs:9000")
+    build_client.assert_any_call("http://localhost:9000")
+
+
+def test_get_public_client_falls_back_to_main_endpoint_when_unset(mocker, monkeypatch):
+    monkeypatch.setattr(s3_client.config, "S3_ENDPOINT_URL", "http://localhost:9000")
+    monkeypatch.setattr(s3_client.config, "S3_PUBLIC_ENDPOINT_URL", None)
+
+    build_client = mocker.patch("app.s3_client._build_client")
+
+    s3_client.get_public_client()
+
+    build_client.assert_called_once_with("http://localhost:9000")
+
+
+def test_generate_presigned_url_uses_public_client_by_default(mocker):
+    """When no explicit client is passed, generate_presigned_url must use
+    the public client (get_public_client), not the internal one."""
+    public_client = mocker.Mock()
+    public_client.generate_presigned_url.return_value = "https://signed.example/video.mp4"
+    mocker.patch("app.s3_client.get_public_client", return_value=public_client)
+
+    url = s3_client.generate_presigned_url("task-1/video.mp4")
+
+    assert url == "https://signed.example/video.mp4"
+    public_client.generate_presigned_url.assert_called_once()

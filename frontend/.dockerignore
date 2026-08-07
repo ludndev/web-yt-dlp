@@ -1,0 +1,20 @@
+# Critical: without this, the builder stage's `COPY . .` (after the deps
+# stage already installed node_modules for the linux/musl image) copies a
+# host-side node_modules/.next over the ones just built for the container -
+# e.g. after running `make lint` or `npm install` on the host. On a
+# different OS/arch than node:20-alpine, this breaks the build with
+# mismatched native binaries (e.g. the SWC binary).
+node_modules/
+.next/
+out/
+
+.git/
+.gitignore
+.dockerignore
+Dockerfile
+
+.env
+.env.local
+
+npm-debug.log*
+*.tsbuildinfo

@@ -1,0 +1,22 @@
+# Keep the build context to only what the image actually needs. Also
+# guards against a host-side __pycache__/.venv getting COPYed into the
+# image and shadowing what pip installed there.
+__pycache__/
+*.py[cod]
+*.egg-info/
+.eggs/
+.pytest_cache/
+.coverage
+htmlcov/
+.venv/
+venv/
+
+tests/
+
+.git/
+.gitignore
+.dockerignore
+Dockerfile
+
+.env
+.env.local

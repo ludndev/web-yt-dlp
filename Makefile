@@ -15,11 +15,11 @@ build: .env ## Build all Docker images
 	$(COMPOSE) build
 
 .PHONY: up
-up: .env ## Start the full stack (redis, minio, backend, worker, frontend) in the background
+up: .env ## Start the full stack (redis, rustfs, backend, worker, frontend, nginx) in the background
 	$(COMPOSE) up -d --build
-	@echo "Frontend: http://localhost:3000"
-	@echo "Backend:  http://localhost:8000"
-	@echo "MinIO console: http://localhost:9001 (minioadmin/minioadmin by default)"
+	@echo "App:      http://localhost:8080"
+	@echo "API docs: http://localhost:8080/api/docs"
+	@echo "RustFS console: http://localhost:9001 (rustfsadmin/rustfsadmin by default)"
 
 .PHONY: down
 down: ## Stop and remove all containers

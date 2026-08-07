@@ -7,6 +7,8 @@ import time
 from flask import Blueprint, Response, jsonify, request, stream_with_context
 
 from app.config import config
+from app.extensions import redis_client
+from app.openapi import OPENAPI_SPEC
 from app.progress import get_task, is_terminal
 from app.tasks import enqueue_download
 from app.validators import InvalidURLError, validate_video_url
@@ -16,6 +18,14 @@ logger = logging.getLogger(__name__)
 api_bp = Blueprint("api", __name__)
 
 _SSE_POLL_INTERVAL_SECONDS = 1.0
+# Sent unconditionally on this cadence even when the task's status hasn't
+# changed (e.g. still `pending` in the queue). This is what lets the server
+# notice a client that already disconnected: nothing is written to the
+# socket while state is unchanged, so a dead peer looks identical to a
+# live one until an actual write is attempted and fails. It also keeps
+# reverse proxies with an idle-connection timeout (nginx defaults to 60s)
+# from killing the stream while a task just sits in the queue.
+_SSE_HEARTBEAT_INTERVAL_SECONDS = 15.0
 # Safety valve so a client that never disconnects can't hold a worker
 # thread/connection open forever.
 _SSE_MAX_DURATION_SECONDS = 6 * 3600
@@ -24,6 +34,12 @@ _SSE_MAX_DURATION_SECONDS = 6 * 3600
 @api_bp.get("/health")
 def health():
     return jsonify({"status": "ok"})
+
+
+@api_bp.get("/openapi.json")
+def openapi_spec():
+    """Static OpenAPI spec backing the Swagger UI at /api/docs."""
+    return jsonify(OPENAPI_SPEC)
 
 
 @api_bp.get("/config")
@@ -40,6 +56,12 @@ def get_config():
 
 @api_bp.post("/download")
 def create_download():
+    if _is_rate_limited(_client_ip()):
+        return (
+            jsonify({"error": "Too many download requests. Please try again shortly."}),
+            429,
+        )
+
     payload = request.get_json(silent=True) or {}
     raw_url = payload.get("url", "")
     notify_telegram = bool(payload.get("notify_telegram", False)) and config.TELEGRAM_ENABLED
@@ -69,18 +91,26 @@ def stream_status(task_id: str):
     def generate():
         started = time.monotonic()
         last_payload = None
+        last_write = time.monotonic()
 
         while time.monotonic() - started < _SSE_MAX_DURATION_SECONDS:
             task = get_task(task_id)
 
             if task is None:
-                yield _sse_event({"error": "Task not found."})
+                # Explicit terminal `status` so the frontend's `status ??
+                # "pending"` fallback doesn't spin on "Queued" forever for
+                # an expired/unknown task - see TaskCard.tsx.
+                yield _sse_event({"status": "failed", "error": "Task not found."})
                 return
 
             view = _public_task_view(task)
             if view != last_payload:
                 yield _sse_event(view)
                 last_payload = view
+                last_write = time.monotonic()
+            elif time.monotonic() - last_write >= _SSE_HEARTBEAT_INTERVAL_SECONDS:
+                yield ": ping\n\n"
+                last_write = time.monotonic()
 
             if is_terminal(view["status"]):
                 return
@@ -95,6 +125,42 @@ def stream_status(task_id: str):
             "X-Accel-Buffering": "no",
         },
     )
+
+
+def _client_ip() -> str:
+    """Best-effort client IP for rate limiting.
+
+    Just reads `request.remote_addr`. In docker-compose this app is only
+    ever reached through nginx (its own port isn't published to the
+    host), and `ProxyFix(x_for=1)` in the app factory rewrites
+    `remote_addr` from nginx's forwarded header for exactly that one
+    trusted hop - so this still resolves to the real client IP rather
+    than nginx's container IP, without trusting an arbitrary
+    client-suppliable header. A deployment that exposes this app
+    directly (no nginx in front) falls back to the literal socket peer,
+    which is also correct for that case.
+    """
+    return request.remote_addr or "unknown"
+
+
+def _is_rate_limited(client_ip: str) -> bool:
+    """Fixed-window rate limit on POST /api/download, keyed by client IP.
+
+    There's no auth by design, so without *some* quota a single client can
+    queue unbounded Celery jobs / downloads. This intentionally isn't
+    fancy - a Redis INCR+EXPIRE fixed window - since the goal is "stop
+    trivial abuse", not precise traffic shaping. Set DOWNLOAD_RATE_LIMIT=0
+    to disable.
+    """
+    if config.DOWNLOAD_RATE_LIMIT <= 0:
+        return False
+
+    window = int(time.time() // config.DOWNLOAD_RATE_LIMIT_WINDOW_SECONDS)
+    key = f"ratelimit:download:{client_ip}:{window}"
+    count = redis_client.incr(key)
+    if count == 1:
+        redis_client.expire(key, config.DOWNLOAD_RATE_LIMIT_WINDOW_SECONDS)
+    return count > config.DOWNLOAD_RATE_LIMIT
 
 
 def _sse_event(data: dict) -> str:
