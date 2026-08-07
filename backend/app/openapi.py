@@ -106,6 +106,13 @@ OPENAPI_SPEC = {
                                         "format": "uri",
                                         "example": "https://www.youtube.com/watch?v=dQw4w9WgXcQ",
                                     },
+                                    "download_spec": {
+                                        "type": "string",
+                                        "description": (
+                                            "Optional yt-dlp format selector overriding the server default."
+                                        ),
+                                        "example": "bestvideo[ext=mp4]+bestaudio[ext=m4a]/best[ext=mp4]/best",
+                                    },
                                     "notify_telegram": {
                                         "type": "boolean",
                                         "default": False,

@@ -331,6 +331,11 @@ def test_enqueue_download_creates_task_record_and_dispatches(mocker):
 
     assert progress.get_task(task_id)["status"] == progress.STATUS_PENDING
     apply_async.assert_called_once_with(
-        kwargs={"task_id": task_id, "url": "https://example.com/v", "notify_telegram": True},
+        kwargs={
+            "task_id": task_id,
+            "url": "https://example.com/v",
+            "notify_telegram": True,
+            "download_spec": None,
+        },
         task_id=task_id,
     )

@@ -16,6 +16,7 @@ interface DownloadFormProps {
 
 export function DownloadForm({ telegramEnabled, onTaskCreated }: DownloadFormProps) {
   const [url, setUrl] = useState("");
+  const [downloadSpec, setDownloadSpec] = useState("");
   const [notifyTelegram, setNotifyTelegram] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState("");
@@ -31,9 +32,14 @@ export function DownloadForm({ telegramEnabled, onTaskCreated }: DownloadFormPro
 
     setSubmitting(true);
     try {
-      const { task_id, preview } = await createDownload(url.trim(), notifyTelegram);
+      const { task_id, preview } = await createDownload(
+        url.trim(),
+        notifyTelegram,
+        downloadSpec.trim() || undefined
+      );
       onTaskCreated(task_id, url.trim(), preview);
       setUrl("");
+      setDownloadSpec("");
     } catch (err) {
       setError(err instanceof Error ? err.message : "Something went wrong.");
     } finally {
@@ -60,6 +66,18 @@ export function DownloadForm({ telegramEnabled, onTaskCreated }: DownloadFormPro
           )}
           Download
         </Button>
+      </div>
+
+      <div className="flex flex-col gap-2">
+        <Label htmlFor="download-spec">Download spec (optional)</Label>
+        <Input
+          id="download-spec"
+          value={downloadSpec}
+          onChange={(e) => setDownloadSpec(e.target.value)}
+          placeholder="bestvideo[ext=mp4]+bestaudio[ext=m4a]/best[ext=mp4]/best"
+          disabled={submitting}
+          aria-label="Download spec"
+        />
       </div>
 
       {telegramEnabled && (

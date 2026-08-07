@@ -81,6 +81,20 @@ export function TaskCard({ taskId, url, preview }: TaskCardProps) {
     return `${mins}:${String(secs).padStart(2, "0")}`;
   }
 
+  function formatBytes(bytes?: number | null) {
+    if (bytes == null) return "";
+    const units = ["B", "KB", "MB", "GB", "TB"];
+    let value = Number(bytes);
+    let unitIndex = 0;
+
+    while (value >= 1024 && unitIndex < units.length - 1) {
+      value /= 1024;
+      unitIndex += 1;
+    }
+
+    return `${value >= 10 || unitIndex === 0 ? value.toFixed(0) : value.toFixed(1)} ${units[unitIndex]}`;
+  }
+
   return (
     <Card>
       <CardHeader>
@@ -103,6 +117,11 @@ export function TaskCard({ taskId, url, preview }: TaskCardProps) {
               </div>
               {preview?.channel && (
                 <div className="text-sm text-muted-foreground truncate">{preview.channel}</div>
+              )}
+              {preview?.estimated_size != null && (
+                <div className="text-xs text-muted-foreground">
+                  Estimated size: {formatBytes(preview.estimated_size)}
+                </div>
               )}
             </div>
           </div>

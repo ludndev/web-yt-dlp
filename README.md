@@ -156,7 +156,7 @@ than generated, since the API is small and doesn't use a schema library).
 
 | Endpoint | Description |
 |---|---|
-| `POST /api/download` | `{ "url": "...", "notify_telegram": false }` → `202 { "task_id": "..." }` (or `429` if rate-limited) |
+| `POST /api/download` | `{ "url": "...", "notify_telegram": false, "download_spec": "..." }` → `202 { "task_id": "..." }` (or `400` if the estimated download exceeds `MAX_FILE_SIZE`, `429` if rate-limited) |
 | `GET /api/status/<task_id>` | Current task state as JSON |
 | `GET /api/stream/<task_id>` | Server-Sent Events stream of task state until `done`/`failed` |
 | `GET /api/config` | Non-secret config the frontend needs (e.g. is Telegram enabled) |

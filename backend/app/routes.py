@@ -12,7 +12,7 @@ from app.openapi import OPENAPI_SPEC
 from app.progress import get_task, is_terminal
 from app.tasks import enqueue_download
 from app.validators import InvalidURLError, validate_video_url
-from app.utils import get_video_metadata
+from app.utils import DOWNLOAD_FORMAT_SPEC, estimate_download_size, get_video_metadata
 
 logger = logging.getLogger(__name__)
 
@@ -66,14 +66,40 @@ def create_download():
     payload = request.get_json(silent=True) or {}
     raw_url = payload.get("url", "")
     notify_telegram = bool(payload.get("notify_telegram", False)) and config.TELEGRAM_ENABLED
+    download_spec = payload.get("download_spec") or None
 
     try:
         url = validate_video_url(raw_url)
     except InvalidURLError as exc:
         return jsonify({"error": str(exc)}), 400
 
-    task_id = enqueue_download(url, notify_telegram)
-    preview = get_video_metadata(url)
+    try:
+        effective_spec = download_spec or DOWNLOAD_FORMAT_SPEC
+        estimated_size = estimate_download_size(url, effective_spec)
+        if (
+            estimated_size is not None
+            and config.MAX_FILE_SIZE
+            and config.MAX_FILE_SIZE > 0
+            and estimated_size > config.MAX_FILE_SIZE
+        ):
+            return (
+                jsonify(
+                    {
+                        "error": (
+                            "This video is estimated to be larger than the configured size limit. "
+                            "Please choose a smaller format or raise MAX_FILE_SIZE."
+                        ),
+                        "estimated_size": estimated_size,
+                        "max_file_size": config.MAX_FILE_SIZE,
+                    }
+                ),
+                400,
+            )
+
+        preview = get_video_metadata(url, effective_spec)
+        task_id = enqueue_download(url, notify_telegram, download_spec)
+    except Exception as exc:
+        return jsonify({"error": str(exc)}), 400
 
     return jsonify({
         "task_id": task_id,

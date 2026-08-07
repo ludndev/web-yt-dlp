@@ -16,6 +16,7 @@ import yt_dlp
 from app import progress, s3_client, telegram
 from app.celery_app import celery_app
 from app.config import config
+from app.utils import DOWNLOAD_FORMAT_SPEC
 
 logger = logging.getLogger(__name__)
 
@@ -158,7 +159,9 @@ def _find_downloaded_file(task_dir: str) -> str:
 
 
 @celery_app.task(bind=True, name="app.tasks.download_and_upload")
-def download_and_upload(self, task_id: str, url: str, notify_telegram: bool) -> None:
+def download_and_upload(
+    self, task_id: str, url: str, notify_telegram: bool, download_spec: str | None = None
+) -> None:
     """Download `url` with yt-dlp, upload the result to S3, then clean up.
 
     Always leaves the task in a terminal state (`done` or `failed`) and
@@ -175,7 +178,7 @@ def download_and_upload(self, task_id: str, url: str, notify_telegram: bool) -> 
         "no_warnings": True,
         # Prefer mp4 container: pick mp4-capable video+audio and remux to mp4.
         # Falls back to best available mp4 or any best format.
-        "format": "bestvideo[ext=mp4]+bestaudio[ext=m4a]/best[ext=mp4]/best",
+        "format": download_spec or DOWNLOAD_FORMAT_SPEC,
         "merge_output_format": "mp4",
         "progress_hooks": [_make_progress_hook(task_id)],
         "retries": 3,
@@ -278,7 +281,7 @@ def notify_telegram_task(url: str, success: bool, detail: str) -> None:
         telegram.notify_task_failed(url, detail)
 
 
-def enqueue_download(url: str, notify_telegram: bool) -> str:
+def enqueue_download(url: str, notify_telegram: bool, download_spec: str | None = None) -> str:
     """Create the initial task record and enqueue the Celery job.
 
     Returns the new task_id.
@@ -286,7 +289,12 @@ def enqueue_download(url: str, notify_telegram: bool) -> str:
     task_id = str(uuid.uuid4())
     progress.create_task(task_id, url=url, notify_telegram=notify_telegram)
     download_and_upload.apply_async(
-        kwargs={"task_id": task_id, "url": url, "notify_telegram": notify_telegram},
+        kwargs={
+            "task_id": task_id,
+            "url": url,
+            "notify_telegram": notify_telegram,
+            "download_spec": download_spec,
+        },
         task_id=task_id,
     )
     return task_id

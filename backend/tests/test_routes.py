@@ -47,6 +47,11 @@ def test_create_download_rejects_invalid_url(client):
 
 
 def test_create_download_enqueues_task(client, mocker):
+    estimate = mocker.patch("app.routes.estimate_download_size", return_value=1024)
+    mocker.patch(
+        "app.routes.get_video_metadata",
+        return_value={"title": "Example video", "estimated_size": 1024},
+    )
     enqueue = mocker.patch("app.routes.enqueue_download", return_value="task-123")
 
     res = client.post(
@@ -57,23 +62,76 @@ def test_create_download_enqueues_task(client, mocker):
     body = res.get_json()
     assert body["task_id"] == "task-123"
     assert "preview" in body
-    enqueue.assert_called_once_with("https://example.com/v", False)
+    estimate.assert_called_once_with("https://example.com/v", routes.DOWNLOAD_FORMAT_SPEC)
+    enqueue.assert_called_once_with("https://example.com/v", False, None)
+
+
+def test_create_download_rejects_when_estimated_size_exceeds_limit(client, mocker, monkeypatch):
+    monkeypatch.setattr(routes.config, "MAX_FILE_SIZE", 1024)
+    estimate = mocker.patch("app.routes.estimate_download_size", return_value=2048)
+    enqueue = mocker.patch("app.routes.enqueue_download", return_value="task-123")
+
+    res = client.post(
+        "/api/download", json={"url": "https://example.com/v", "notify_telegram": False}
+    )
+
+    assert res.status_code == 400
+    body = res.get_json()
+    assert body["estimated_size"] == 2048
+    assert body["max_file_size"] == 1024
+    assert "larger than the configured size limit" in body["error"]
+    estimate.assert_called_once_with("https://example.com/v", routes.DOWNLOAD_FORMAT_SPEC)
+    enqueue.assert_not_called()
+
+
+def test_create_download_passes_custom_download_spec(client, mocker):
+    custom_spec = "best[ext=mp4]"
+    estimate = mocker.patch("app.routes.estimate_download_size", return_value=1024)
+    preview = mocker.patch(
+        "app.routes.get_video_metadata",
+        return_value={"title": "Example video", "estimated_size": 1024},
+    )
+    enqueue = mocker.patch("app.routes.enqueue_download", return_value="task-123")
+
+    res = client.post(
+        "/api/download",
+        json={
+            "url": "https://example.com/v",
+            "notify_telegram": False,
+            "download_spec": custom_spec,
+        },
+    )
+
+    assert res.status_code == 202
+    estimate.assert_called_once_with("https://example.com/v", custom_spec)
+    preview.assert_called_once_with("https://example.com/v", custom_spec)
+    enqueue.assert_called_once_with("https://example.com/v", False, custom_spec)
 
 
 def test_create_download_forces_telegram_off_when_not_configured(client, mocker):
     config.TELEGRAM_BOT_TOKEN = ""
     config.TELEGRAM_CHAT_ID = ""
+    mocker.patch("app.routes.estimate_download_size", return_value=1024)
+    mocker.patch(
+        "app.routes.get_video_metadata",
+        return_value={"title": "Example video", "estimated_size": 1024},
+    )
     enqueue = mocker.patch("app.routes.enqueue_download", return_value="task-123")
 
     client.post(
         "/api/download", json={"url": "https://example.com/v", "notify_telegram": True}
     )
 
-    enqueue.assert_called_once_with("https://example.com/v", False)
+    enqueue.assert_called_once_with("https://example.com/v", False, None)
 
 
 def test_create_download_rate_limited_after_threshold(client, mocker, monkeypatch):
     monkeypatch.setattr(routes.config, "DOWNLOAD_RATE_LIMIT", 2)
+    mocker.patch("app.routes.estimate_download_size", return_value=1024)
+    mocker.patch(
+        "app.routes.get_video_metadata",
+        return_value={"title": "Example video", "estimated_size": 1024},
+    )
     mocker.patch("app.routes.enqueue_download", return_value="task-x")
 
     for _ in range(2):
@@ -87,6 +145,11 @@ def test_create_download_rate_limited_after_threshold(client, mocker, monkeypatc
 
 def test_create_download_rate_limit_disabled_when_zero(client, mocker, monkeypatch):
     monkeypatch.setattr(routes.config, "DOWNLOAD_RATE_LIMIT", 0)
+    mocker.patch("app.routes.estimate_download_size", return_value=1024)
+    mocker.patch(
+        "app.routes.get_video_metadata",
+        return_value={"title": "Example video", "estimated_size": 1024},
+    )
     mocker.patch("app.routes.enqueue_download", return_value="task-x")
 
     for _ in range(5):
@@ -96,6 +159,11 @@ def test_create_download_rate_limit_disabled_when_zero(client, mocker, monkeypat
 
 def test_create_download_rate_limit_keyed_per_ip(client, mocker, monkeypatch):
     monkeypatch.setattr(routes.config, "DOWNLOAD_RATE_LIMIT", 1)
+    mocker.patch("app.routes.estimate_download_size", return_value=1024)
+    mocker.patch(
+        "app.routes.get_video_metadata",
+        return_value={"title": "Example video", "estimated_size": 1024},
+    )
     mocker.patch("app.routes.enqueue_download", return_value="task-x")
 
     res_a = client.post(
@@ -119,6 +187,11 @@ def test_rate_limit_keys_off_forwarded_ip_behind_nginx(client, mocker, monkeypat
     for exactly that one hop, or the rate limit would key off nginx
     itself and one client's downloads would throttle every other client."""
     monkeypatch.setattr(routes.config, "DOWNLOAD_RATE_LIMIT", 1)
+    mocker.patch("app.routes.estimate_download_size", return_value=1024)
+    mocker.patch(
+        "app.routes.get_video_metadata",
+        return_value={"title": "Example video", "estimated_size": 1024},
+    )
     mocker.patch("app.routes.enqueue_download", return_value="task-x")
 
     def post_as(nginx_peer_ip, forwarded_for):

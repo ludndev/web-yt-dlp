@@ -10,8 +10,57 @@ from yt_dlp.utils import DownloadError
 
 logger = logging.getLogger(__name__)
 
+DOWNLOAD_FORMAT_SPEC = "bestvideo[ext=mp4]+bestaudio[ext=m4a]/best[ext=mp4]/best"
 
-def get_video_metadata(url: str) -> dict[str, Any]:
+
+def _selected_format_size(format_info: dict[str, Any]) -> int | None:
+    requested_formats = format_info.get("requested_formats") or []
+    if requested_formats:
+        sizes = [_selected_format_size(requested_format) for requested_format in requested_formats]
+        if any(size is None for size in sizes):
+            return None
+        return sum(size for size in sizes if size is not None)
+
+    size = format_info.get("filesize") or format_info.get("filesize_approx")
+    if size is None:
+        return None
+    return int(size)
+
+
+def _estimate_selected_download_size(selected_formats: list[dict[str, Any]]) -> int | None:
+    if not selected_formats:
+        return None
+
+    sizes = [_selected_format_size(selected_format) for selected_format in selected_formats]
+    if any(size is None for size in sizes):
+        return None
+    return sum(size for size in sizes if size is not None)
+
+
+def estimate_download_size(url: str, download_spec: str = DOWNLOAD_FORMAT_SPEC) -> int | None:
+    """Estimate the size yt-dlp is likely to download for `url`.
+
+    Returns `None` when yt-dlp cannot provide enough information to make
+    a reliable estimate up front.
+    """
+
+    ydl_opts = {
+        "quiet": True,
+        "no_warnings": True,
+        "skip_download": True,
+        "extract_flat": False,
+        "noplaylist": True,
+    }
+
+    with YoutubeDL(ydl_opts) as ydl:
+        info = ydl.extract_info(url, download=False)
+        selector = ydl.build_format_selector(download_spec)
+        selected_formats = ydl._select_formats(info.get("formats") or [], selector)
+
+    return _estimate_selected_download_size(selected_formats)
+
+
+def get_video_metadata(url: str, download_spec: str = DOWNLOAD_FORMAT_SPEC) -> dict[str, Any]:
     """
     Extract public metadata for a video without downloading it.
 
@@ -31,6 +80,8 @@ def get_video_metadata(url: str) -> dict[str, Any]:
 
     with YoutubeDL(ydl_opts) as ydl:
         info = ydl.extract_info(url, download=False)
+        selector = ydl.build_format_selector(download_spec)
+        selected_formats = ydl._select_formats(info.get("formats") or [], selector)
 
     thumbnails = info.get("thumbnails") or []
 
@@ -73,4 +124,5 @@ def get_video_metadata(url: str) -> dict[str, Any]:
         "language": info.get("language"),
         "extractor": info.get("extractor"),
         "extractor_key": info.get("extractor_key"),
+        "estimated_size": _estimate_selected_download_size(selected_formats),
     }
