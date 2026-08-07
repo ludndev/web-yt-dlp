@@ -17,7 +17,17 @@ services:
     image: rustfs/rustfs:latest
     restart: unless-stopped
     environment:
-      RUSTFS_VOLUMES: /data/rustfs{0..3}
+      # A single volume path runs RustFS in single-node/single-disk (SNSD)
+      # mode: no erasure coding, no redundancy - fine for this project's
+      # single-node local/self-hosted use case (we don't rely on RustFS
+      # for durability beyond "don't lose the file between download and
+      # the user grabbing the link"). The upstream 4-volume example
+      # (`/data/rustfs{0..3}`) is for erasure-coded deployments where each
+      # path is a genuinely separate physical disk; pointed at 4
+      # subdirectories of one volume (one disk) instead, RustFS's own
+      # safety check refuses to start ("local erasure endpoints must use
+      # distinct physical disks") - see issue #3.
+      RUSTFS_VOLUMES: /data
       RUSTFS_ADDRESS: 0.0.0.0:9000
       RUSTFS_CONSOLE_ADDRESS: 0.0.0.0:9001
       RUSTFS_CONSOLE_ENABLE: "true"
