@@ -18,6 +18,7 @@ const STATUS_LABELS: Record<TaskStatus["status"], string> = {
 interface TaskCardProps {
   taskId: string;
   url: string;
+  preview?: any;
 }
 
 // EventSource reconnects automatically on a transient network blip -
@@ -30,7 +31,7 @@ interface TaskCardProps {
 // them.
 const MAX_CONSECUTIVE_ERRORS = 5;
 
-export function TaskCard({ taskId, url }: TaskCardProps) {
+export function TaskCard({ taskId, url, preview }: TaskCardProps) {
   const [task, setTask] = useState<TaskStatus | null>(null);
   const [connectionError, setConnectionError] = useState(false);
   const sourceRef = useRef<EventSource | null>(null);
@@ -70,14 +71,48 @@ export function TaskCard({ taskId, url }: TaskCardProps) {
   const percent = task?.percent ?? 0;
   const isTerminal = status === "done" || status === "failed";
 
+  function formatDuration(seconds?: number | null) {
+    if (!seconds && seconds !== 0) return "";
+    const s = Number(seconds) || 0;
+    const hrs = Math.floor(s / 3600);
+    const mins = Math.floor((s % 3600) / 60);
+    const secs = Math.floor(s % 60);
+    if (hrs > 0) return `${hrs}:${String(mins).padStart(2, "0")}:${String(secs).padStart(2, "0")}`;
+    return `${mins}:${String(secs).padStart(2, "0")}`;
+  }
+
   return (
     <Card>
       <CardHeader>
         <CardTitle className="flex items-center justify-between gap-2 text-base">
-          <span className="truncate" title={url}>
-            {url}
-          </span>
-          <StatusIcon status={status} />
+          <div className="flex items-center gap-3 truncate">
+            {preview?.thumbnail ? (
+              // eslint-disable-next-line @next/next/no-img-element
+              <img
+                src={preview.thumbnail}
+                alt={preview.title || "thumbnail"}
+                className="h-12 w-20 flex-shrink-0 rounded object-cover"
+              />
+            ) : (
+              <div className="h-12 w-20 flex-shrink-0 rounded bg-muted" />
+            )}
+
+            <div className="min-w-0">
+              <div className="truncate font-medium" title={preview?.title || url}>
+                {preview?.title || url}
+              </div>
+              {preview?.channel && (
+                <div className="text-sm text-muted-foreground truncate">{preview.channel}</div>
+              )}
+            </div>
+          </div>
+
+          <div className="flex items-start gap-2">
+            {preview?.duration != null && (
+              <div className="text-sm text-muted-foreground">{formatDuration(preview.duration)}</div>
+            )}
+            <StatusIcon status={status} />
+          </div>
         </CardTitle>
       </CardHeader>
       <CardContent className="flex flex-col gap-3">

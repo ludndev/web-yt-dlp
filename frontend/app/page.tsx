@@ -57,7 +57,12 @@ export default function Home() {
       {tasks.length > 0 && (
         <div className="flex flex-col gap-3">
           {tasks.map((task) => (
-            <TaskCard key={task.taskId} taskId={task.taskId} url={task.url} />
+            <TaskCard
+              key={task.taskId}
+              taskId={task.taskId}
+              url={task.url}
+              preview={task.preview}
+            />
           ))}
         </div>
       )}
