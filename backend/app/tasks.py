@@ -173,6 +173,10 @@ def download_and_upload(self, task_id: str, url: str, notify_telegram: bool) -> 
         "noplaylist": True,
         "quiet": True,
         "no_warnings": True,
+        # Prefer mp4 container: pick mp4-capable video+audio and remux to mp4.
+        # Falls back to best available mp4 or any best format.
+        "format": "bestvideo[ext=mp4]+bestaudio[ext=m4a]/best[ext=mp4]/best",
+        "merge_output_format": "mp4",
         "progress_hooks": [_make_progress_hook(task_id)],
         "retries": 3,
     }
