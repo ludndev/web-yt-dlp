@@ -3,8 +3,8 @@
 A small self-hosted web app for downloading videos (YouTube and anything
 else [`yt-dlp`](https://github.com/yt-dlp/yt-dlp) supports), with live
 progress, automatic archiving to S3-compatible object storage, optional
-Telegram notifications, and optional API-key protection for the web/API
-surface.
+Telegram notifications, optional API-key protection for the web/API
+surface, and a browser player tab for finished downloads.
 
 ## How it works
 

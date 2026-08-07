@@ -1,7 +1,8 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { AlertCircle, CheckCircle2, ExternalLink, Loader2 } from "lucide-react";
+import Link from "next/link";
+import { AlertCircle, CheckCircle2, ExternalLink, Loader2, Play } from "lucide-react";
 import { fetchEventSource } from "@microsoft/fetch-event-source";
 
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -166,14 +167,31 @@ export function TaskCard({ taskId, url, preview }: TaskCardProps) {
         )}
 
         {status === "done" && task?.download_url && (
-          <a
-            href={task.download_url}
-            target="_blank"
-            rel="noopener noreferrer"
-            className="inline-flex items-center gap-1 text-sm font-medium text-primary underline underline-offset-4"
-          >
-            Download file <ExternalLink className="h-3.5 w-3.5" />
-          </a>
+          <div className="flex flex-wrap items-center gap-3">
+            <a
+              href={task.download_url}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex items-center gap-1 text-sm font-medium text-primary underline underline-offset-4"
+            >
+              Download file <ExternalLink className="h-3.5 w-3.5" />
+            </a>
+
+            <Link
+              href={{
+                pathname: `/player/${taskId}`,
+                query: {
+                  title: preview?.title || "",
+                  poster: preview?.thumbnail || "",
+                },
+              }}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex items-center gap-1 rounded-md border border-border px-3 py-1.5 text-sm font-medium hover:bg-accent"
+            >
+              Play <Play className="h-3.5 w-3.5" />
+            </Link>
+          </div>
         )}
       </CardContent>
     </Card>

@@ -38,6 +38,10 @@ export interface TaskStatus {
   download_url: string;
 }
 
+export async function getTaskStatus(taskId: string): Promise<TaskStatus> {
+  return requestJson<TaskStatus>(`${API_URL}/api/status/${taskId}`, { cache: "no-store" });
+}
+
 export function getApiKey(): string {
   if (typeof window === "undefined") return "";
   return window.localStorage.getItem(API_KEY_STORAGE_KEY) || "";
