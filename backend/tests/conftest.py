@@ -14,13 +14,22 @@ import pytest
 
 from app import create_app
 from app import progress as progress_module
+from app import routes as routes_module
 
 
 @pytest.fixture(autouse=True)
 def fake_redis(monkeypatch):
-    """Replace the real Redis client with an in-memory fake for every test."""
+    """Replace the real Redis client with an in-memory fake for every test.
+
+    Both app.progress and app.routes import `redis_client` by name (a
+    separate binding in each module's namespace), so each needs patching
+    individually - patching app.extensions.redis_client alone wouldn't
+    reach either, since both already bound their own reference at import
+    time.
+    """
     fake = fakeredis.FakeStrictRedis(decode_responses=True)
     monkeypatch.setattr(progress_module, "redis_client", fake)
+    monkeypatch.setattr(routes_module, "redis_client", fake)
     yield fake
 
 

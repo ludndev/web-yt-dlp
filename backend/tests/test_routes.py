@@ -1,4 +1,7 @@
-from app import progress
+import threading
+import time
+
+from app import progress, routes
 from app.config import config
 
 
@@ -52,6 +55,47 @@ def test_create_download_forces_telegram_off_when_not_configured(client, mocker)
     enqueue.assert_called_once_with("https://example.com/v", False)
 
 
+def test_create_download_rate_limited_after_threshold(client, mocker, monkeypatch):
+    monkeypatch.setattr(routes.config, "DOWNLOAD_RATE_LIMIT", 2)
+    mocker.patch("app.routes.enqueue_download", return_value="task-x")
+
+    for _ in range(2):
+        res = client.post("/api/download", json={"url": "https://example.com/v"})
+        assert res.status_code == 202
+
+    res = client.post("/api/download", json={"url": "https://example.com/v"})
+    assert res.status_code == 429
+    assert "error" in res.get_json()
+
+
+def test_create_download_rate_limit_disabled_when_zero(client, mocker, monkeypatch):
+    monkeypatch.setattr(routes.config, "DOWNLOAD_RATE_LIMIT", 0)
+    mocker.patch("app.routes.enqueue_download", return_value="task-x")
+
+    for _ in range(5):
+        res = client.post("/api/download", json={"url": "https://example.com/v"})
+        assert res.status_code == 202
+
+
+def test_create_download_rate_limit_keyed_per_ip(client, mocker, monkeypatch):
+    monkeypatch.setattr(routes.config, "DOWNLOAD_RATE_LIMIT", 1)
+    mocker.patch("app.routes.enqueue_download", return_value="task-x")
+
+    res_a = client.post(
+        "/api/download",
+        json={"url": "https://example.com/v"},
+        environ_overrides={"REMOTE_ADDR": "1.1.1.1"},
+    )
+    res_b = client.post(
+        "/api/download",
+        json={"url": "https://example.com/v"},
+        environ_overrides={"REMOTE_ADDR": "2.2.2.2"},
+    )
+
+    assert res_a.status_code == 202
+    assert res_b.status_code == 202
+
+
 def test_get_status_unknown_task_returns_404(client):
     res = client.get("/api/status/does-not-exist")
     assert res.status_code == 404
@@ -74,7 +118,12 @@ def test_stream_unknown_task_emits_error_event(client):
     res = client.get("/api/stream/does-not-exist")
     assert res.status_code == 200
     assert res.mimetype == "text/event-stream"
-    assert b"Task not found" in res.get_data()
+    body = res.get_data(as_text=True)
+    assert "Task not found" in body
+    # Must carry an explicit terminal status - otherwise the frontend's
+    # `status ?? "pending"` fallback renders this as "Queued" forever
+    # instead of surfacing the error (see TaskCard.tsx).
+    assert '"status": "failed"' in body
 
 
 def test_stream_terminal_task_emits_single_event_and_closes(client):
@@ -92,3 +141,44 @@ def test_stream_terminal_task_emits_single_event_and_closes(client):
     assert "data: " in body
     assert '"status": "done"' in body
     assert "https://s3.example/video.mp4" in body
+
+
+def test_stream_pending_task_emits_heartbeat_while_unchanged(client, monkeypatch):
+    """A task that stays `pending` (still queued) must not go completely
+    silent - a heartbeat is what lets the server notice a client that
+    already disconnected, since no other bytes are written while state is
+    unchanged. Uses a background thread to flip the task to `done` after
+    a couple of heartbeats so the generator (and the test) terminate."""
+    monkeypatch.setattr(routes, "_SSE_POLL_INTERVAL_SECONDS", 0.01)
+    monkeypatch.setattr(routes, "_SSE_HEARTBEAT_INTERVAL_SECONDS", 0.02)
+
+    progress.create_task("task-heartbeat", url="https://example.com/v", notify_telegram=False)
+
+    def finish_later():
+        time.sleep(0.1)
+        progress.update_task("task-heartbeat", status=progress.STATUS_DONE, percent=100)
+
+    threading.Thread(target=finish_later, daemon=True).start()
+
+    res = client.get("/api/stream/task-heartbeat")
+    body = res.get_data(as_text=True)
+
+    assert ": ping" in body
+    assert '"status": "done"' in body
+
+
+def test_stream_stops_at_max_duration_without_heartbeat_spam(client, monkeypatch):
+    """Sanity check on the safety valve: once _SSE_MAX_DURATION_SECONDS
+    elapses the generator must stop even if the task never reaches a
+    terminal state (guards against the heartbeat change accidentally
+    making the loop run forever)."""
+    monkeypatch.setattr(routes, "_SSE_POLL_INTERVAL_SECONDS", 0.01)
+    monkeypatch.setattr(routes, "_SSE_HEARTBEAT_INTERVAL_SECONDS", 0.05)
+    monkeypatch.setattr(routes, "_SSE_MAX_DURATION_SECONDS", 0.03)
+
+    progress.create_task("task-never-finishes", url="https://example.com/v", notify_telegram=False)
+
+    res = client.get("/api/stream/task-never-finishes")
+    body = res.get_data(as_text=True)
+
+    assert '"status": "pending"' in body
