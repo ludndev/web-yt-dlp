@@ -60,6 +60,7 @@ def test_config_module_survives_empty_numeric_env_vars(monkeypatch):
 
 def test_s3_public_endpoint_url_defaults_to_none_when_unset(monkeypatch):
     monkeypatch.delenv("S3_PUBLIC_ENDPOINT_URL", raising=False)
+    monkeypatch.delenv("PUBLIC_URL", raising=False)
     reloaded = importlib.reload(config_module)
     assert reloaded.config.S3_PUBLIC_ENDPOINT_URL is None
 
@@ -71,4 +72,78 @@ def test_s3_public_endpoint_url_read_when_set(monkeypatch):
         assert reloaded.config.S3_PUBLIC_ENDPOINT_URL == "http://localhost:9000"
     finally:
         monkeypatch.delenv("S3_PUBLIC_ENDPOINT_URL", raising=False)
+        importlib.reload(config_module)
+
+
+def test_public_url_defaults_to_none_when_unset(monkeypatch):
+    monkeypatch.delenv("PUBLIC_URL", raising=False)
+    reloaded = importlib.reload(config_module)
+    assert reloaded.config.PUBLIC_URL is None
+
+
+def test_public_url_strips_trailing_slash(monkeypatch):
+    monkeypatch.setenv("PUBLIC_URL", "https://downloads.example.com/")
+    try:
+        reloaded = importlib.reload(config_module)
+        assert reloaded.config.PUBLIC_URL == "https://downloads.example.com"
+    finally:
+        monkeypatch.delenv("PUBLIC_URL", raising=False)
+        importlib.reload(config_module)
+
+
+def test_s3_public_endpoint_url_falls_back_to_public_url(monkeypatch):
+    monkeypatch.delenv("S3_PUBLIC_ENDPOINT_URL", raising=False)
+    monkeypatch.setenv("PUBLIC_URL", "https://downloads.example.com")
+    try:
+        reloaded = importlib.reload(config_module)
+        assert reloaded.config.S3_PUBLIC_ENDPOINT_URL == "https://downloads.example.com"
+    finally:
+        monkeypatch.delenv("PUBLIC_URL", raising=False)
+        importlib.reload(config_module)
+
+
+def test_s3_public_endpoint_url_explicit_value_wins_over_public_url(monkeypatch):
+    monkeypatch.setenv("PUBLIC_URL", "https://downloads.example.com")
+    monkeypatch.setenv("S3_PUBLIC_ENDPOINT_URL", "https://storage-only.example.com")
+    try:
+        reloaded = importlib.reload(config_module)
+        assert reloaded.config.S3_PUBLIC_ENDPOINT_URL == "https://storage-only.example.com"
+    finally:
+        monkeypatch.delenv("PUBLIC_URL", raising=False)
+        monkeypatch.delenv("S3_PUBLIC_ENDPOINT_URL", raising=False)
+        importlib.reload(config_module)
+
+
+def test_cors_origins_default_without_public_url(monkeypatch):
+    monkeypatch.delenv("CORS_ORIGINS", raising=False)
+    monkeypatch.delenv("PUBLIC_URL", raising=False)
+    reloaded = importlib.reload(config_module)
+    assert reloaded.config.CORS_ORIGINS == "http://localhost:3000,http://localhost:8080"
+
+
+def test_cors_origins_appends_public_url_when_using_default(monkeypatch):
+    monkeypatch.delenv("CORS_ORIGINS", raising=False)
+    monkeypatch.setenv("PUBLIC_URL", "https://downloads.example.com")
+    try:
+        reloaded = importlib.reload(config_module)
+        assert reloaded.config.CORS_ORIGINS == (
+            "http://localhost:3000,http://localhost:8080,https://downloads.example.com"
+        )
+    finally:
+        monkeypatch.delenv("PUBLIC_URL", raising=False)
+        importlib.reload(config_module)
+
+
+def test_cors_origins_explicit_value_ignores_public_url(monkeypatch):
+    """An explicitly-set CORS_ORIGINS always wins outright - PUBLIC_URL
+    only fills in the *default*, it never silently extends a value the
+    operator already set on purpose."""
+    monkeypatch.setenv("PUBLIC_URL", "https://downloads.example.com")
+    monkeypatch.setenv("CORS_ORIGINS", "https://only-this.example.com")
+    try:
+        reloaded = importlib.reload(config_module)
+        assert reloaded.config.CORS_ORIGINS == "https://only-this.example.com"
+    finally:
+        monkeypatch.delenv("PUBLIC_URL", raising=False)
+        monkeypatch.delenv("CORS_ORIGINS", raising=False)
         importlib.reload(config_module)

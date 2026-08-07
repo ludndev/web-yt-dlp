@@ -27,6 +27,20 @@ class Config:
     # --- Redis ---
     REDIS_URL = os.environ.get("REDIS_URL", "redis://localhost:6379/0")
 
+    # --- Public URL (optional) ---
+    # Set this when the browser reaches this app through a different
+    # public hostname than what the containers use amongst themselves -
+    # e.g. behind a Cloudflare Tunnel, another reverse proxy, or a public
+    # domain pointed at this server. Example: https://downloads.example.com
+    #
+    # S3_PUBLIC_ENDPOINT_URL and CORS_ORIGINS (below) fall back to this
+    # automatically when not set explicitly themselves, and
+    # NEXT_PUBLIC_API_URL does the same in docker-compose.yml (a build-time
+    # frontend setting, so it can't be computed here). Leave PUBLIC_URL
+    # unset for local-only access - everything then defaults to
+    # http://localhost:8080 (docker-compose's nginx entry point) as before.
+    PUBLIC_URL = os.environ.get("PUBLIC_URL", "").strip().rstrip("/") or None
+
     # --- S3-compatible storage ---
     S3_ENDPOINT_URL = os.environ.get("S3_ENDPOINT_URL", "http://localhost:9000")
     # The endpoint used only to *sign* presigned URLs handed to the browser.
@@ -35,9 +49,11 @@ class Config:
     # (`http://rustfs:9000`), but that hostname doesn't resolve from the
     # browser. Rewriting the host on an already-signed URL breaks SigV4
     # (the Host header is part of the signature), so a second client bound
-    # to the public-facing endpoint is required. Defaults to
-    # S3_ENDPOINT_URL for non-Docker setups where both are the same.
-    S3_PUBLIC_ENDPOINT_URL = os.environ.get("S3_PUBLIC_ENDPOINT_URL", "").strip() or None
+    # to the public-facing endpoint is required. Falls back to PUBLIC_URL,
+    # then to S3_ENDPOINT_URL for non-Docker setups where both are the same.
+    S3_PUBLIC_ENDPOINT_URL = (
+        os.environ.get("S3_PUBLIC_ENDPOINT_URL", "").strip() or PUBLIC_URL
+    )
     # Also the "/storage" path segment browsers request through nginx (see
     # nginx/nginx.conf) - that location forwards to the storage backend
     # with no rewriting, so this name and that path must match.
@@ -64,9 +80,17 @@ class Config:
     SECRET_KEY = os.environ.get("SECRET_KEY", "dev-secret-key")
     # :8080 covers docker-compose's nginx entry point; :3000 covers running
     # the frontend dev server directly against a locally-run backend.
-    CORS_ORIGINS = os.environ.get(
-        "CORS_ORIGINS", "http://localhost:3000,http://localhost:8080"
-    )
+    # PUBLIC_URL, if set, is appended automatically (e.g. a Cloudflare
+    # Tunnel domain) - but only when CORS_ORIGINS isn't set explicitly
+    # itself, so an explicit value always wins outright rather than being
+    # silently extended.
+    _cors_origins_env = os.environ.get("CORS_ORIGINS", "").strip()
+    if _cors_origins_env:
+        CORS_ORIGINS = _cors_origins_env
+    else:
+        CORS_ORIGINS = "http://localhost:3000,http://localhost:8080"
+        if PUBLIC_URL:
+            CORS_ORIGINS += f",{PUBLIC_URL}"
 
     # --- Task bookkeeping ---
     TASK_TTL_SECONDS = _int(os.environ.get("TASK_TTL_SECONDS"), 24 * 3600)

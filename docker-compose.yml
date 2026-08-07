@@ -75,7 +75,12 @@ services:
     environment:
       REDIS_URL: redis://redis:6379/0
       S3_ENDPOINT_URL: http://rustfs:9000
-      S3_PUBLIC_ENDPOINT_URL: ${S3_PUBLIC_ENDPOINT_URL:-http://localhost:8080}
+      # PUBLIC_URL (set in .env) is the single lever for "this app is
+      # reached through a different public hostname than localhost" -
+      # e.g. behind a Cloudflare Tunnel. It's the fallback default here
+      # and for NEXT_PUBLIC_API_URL below; each can still be set to
+      # something different individually if that's ever actually needed.
+      S3_PUBLIC_ENDPOINT_URL: ${S3_PUBLIC_ENDPOINT_URL:-${PUBLIC_URL:-http://localhost:8080}}
     # No host port published: nginx is the only entry point (see the
     # `nginx` service). Still reachable by other containers on the
     # compose network as `backend:8000`.
@@ -96,7 +101,7 @@ services:
     environment:
       REDIS_URL: redis://redis:6379/0
       S3_ENDPOINT_URL: http://rustfs:9000
-      S3_PUBLIC_ENDPOINT_URL: ${S3_PUBLIC_ENDPOINT_URL:-http://localhost:8080}
+      S3_PUBLIC_ENDPOINT_URL: ${S3_PUBLIC_ENDPOINT_URL:-${PUBLIC_URL:-http://localhost:8080}}
     volumes:
       - downloads-data:/data/downloads
     depends_on:
@@ -109,10 +114,10 @@ services:
     build:
       context: ./frontend
       args:
-        NEXT_PUBLIC_API_URL: ${NEXT_PUBLIC_API_URL:-http://localhost:8080}
+        NEXT_PUBLIC_API_URL: ${NEXT_PUBLIC_API_URL:-${PUBLIC_URL:-http://localhost:8080}}
     restart: unless-stopped
     environment:
-      NEXT_PUBLIC_API_URL: ${NEXT_PUBLIC_API_URL:-http://localhost:8080}
+      NEXT_PUBLIC_API_URL: ${NEXT_PUBLIC_API_URL:-${PUBLIC_URL:-http://localhost:8080}}
     # No host port published: nginx is the only entry point (see the
     # `nginx` service below). Still reachable by other containers on the
     # compose network as `frontend:3000`.
