@@ -61,7 +61,8 @@ starts everything:
 
 - Frontend: http://localhost:3000
 - Backend API: http://localhost:8000
-- MinIO console: http://localhost:9001 (`minioadmin` / `minioadmin` by default)
+- MinIO console: http://localhost:9001 (`minioadmin` / `minioadmin` by default,
+  bound to `127.0.0.1` only - see [Security notes](#security-notes))
 
 The `downloads` bucket is created automatically on first start — nothing
 to configure. Paste a video URL in the frontend and go.
@@ -85,14 +86,17 @@ full list with defaults). Nothing is required to get started locally.
 | Variable | Default | Purpose |
 |---|---|---|
 | `REDIS_URL` | `redis://redis:6379/0` | Broker + task-state store |
-| `S3_ENDPOINT_URL` | `http://minio:9000` | Any S3-compatible endpoint |
+| `S3_ENDPOINT_URL` | `http://minio:9000` | S3 endpoint the backend/worker use internally |
+| `S3_PUBLIC_ENDPOINT_URL` | `http://localhost:9000` | S3 endpoint used only to *sign* the download link handed to the browser - must be reachable from wherever the browser runs. Defaults to `S3_ENDPOINT_URL` if unset (fine when both are already the same, e.g. no Docker) |
 | `S3_BUCKET` | `downloads` | Bucket for finished downloads |
 | `S3_ACCESS_KEY` / `S3_SECRET_KEY` | `minioadmin` / `minioadmin` | Storage credentials |
-| `S3_PRESIGNED_URL_EXPIRY` | `86400` | Seconds a download link stays valid |
+| `S3_PRESIGNED_URL_EXPIRY` | `86400` | Seconds a download *link* stays valid - the underlying object is **not** deleted when this expires, see [Security notes](#security-notes) |
 | `DOWNLOAD_DIR` | `/data/downloads` | Local scratch space before upload |
 | `MAX_FILE_SIZE` | `2147483648` (2GB) | Max accepted download size, `0` = unlimited |
 | `TELEGRAM_BOT_TOKEN` / `TELEGRAM_CHAT_ID` | *(empty)* | Optional; notifications stay disabled until both are set |
 | `CORS_ORIGINS` | `http://localhost:3000` | Comma-separated origins allowed to call the API |
+| `DOWNLOAD_RATE_LIMIT` | `10` | Max `POST /api/download` requests per client IP per window, `0` = unlimited |
+| `DOWNLOAD_RATE_LIMIT_WINDOW_SECONDS` | `60` | Window size (seconds) for the rate limit above |
 
 ### Telegram notifications
 
@@ -152,9 +156,15 @@ npm run dev
   SSRF-via-redirect. Closing that fully needs an egress allowlist/proxy at
   the network level, which is out of scope for this app's code.
 - `MAX_FILE_SIZE` is enforced from the progress hook (checked against
-  bytes actually written), not just yt-dlp's built-in `max_filesize`
-  option, since the latter only checks a known `Content-Length` up front
-  and doesn't catch chunked/fragmented (e.g. HLS) downloads.
+  bytes actually written, summed across every file yt-dlp downloads for
+  the task — not just whichever one is currently in flight, since the
+  default `bestvideo+bestaudio` format selection downloads video and
+  audio as two separate files with independent byte counters), not just
+  yt-dlp's built-in `max_filesize` option, since the latter only checks a
+  known `Content-Length` up front and doesn't catch chunked/fragmented
+  (e.g. HLS) downloads. A final `os.path.getsize()` check runs as a
+  backstop immediately before upload, in case anything upstream of it
+  (e.g. ffmpeg's merge step) still produced an oversized file.
 - S3 and Telegram credentials are read only from environment variables,
   never logged, and never returned to the frontend. Telegram error
   logging redacts the bot token, which `requests` exceptions would
@@ -168,7 +178,33 @@ npm run dev
   its task directory is orphaned on disk — there's no periodic reaper.
   For long-running deployments, consider a cron/Celery-beat job that
   clears subdirectories of `DOWNLOAD_DIR` older than the task TTL.
+- **Uploaded S3 objects are never deleted automatically.**
+  `S3_PRESIGNED_URL_EXPIRY` only expires the *link* handed to the
+  browser — the object itself stays in the bucket indefinitely. For any
+  deployment that runs for a while, set up a bucket lifecycle rule (most
+  S3-compatible stores, including MinIO, support this) or a periodic
+  sweeper to reclaim storage; this app doesn't ship one.
 - Each open SSE connection (`/api/stream/<id>`) holds one gunicorn thread
   for its whole lifetime (a blocking poll loop, not async I/O) — size
   `--threads` in `backend/Dockerfile` to the deployment's expected number
-  of concurrent viewers.
+  of concurrent viewers. A periodic `: ping` heartbeat comment is sent
+  even while a task's status is unchanged (e.g. still queued), so an
+  abandoned/disconnected client is noticed (and its thread freed) via a
+  failed write instead of holding the thread until
+  `_SSE_MAX_DURATION_SECONDS` (6h).
+- `POST /api/download` is rate-limited per client IP (fixed window via
+  Redis, `DOWNLOAD_RATE_LIMIT` / `DOWNLOAD_RATE_LIMIT_WINDOW_SECONDS`) —
+  there's still no auth, but this stops trivial abuse (unbounded Celery
+  jobs / downloads / Telegram notifications from a single client).
+- Internal exception details (filesystem paths, S3 endpoint/bucket
+  names, stack traces) are always logged server-side but never returned
+  to API clients verbatim. Only a small, deliberately-authored set of
+  exception messages (yt-dlp's own user-facing errors, and this app's own
+  size-limit/download-failed errors) is surfaced through
+  `/api/status`/`/api/stream`; anything else becomes a generic
+  "internal error" message.
+- MinIO's API (`9000`) and admin console (`9001`) are bound to
+  `127.0.0.1` only by default in `docker-compose.yml`, since MinIO ships
+  with default `minioadmin`/`minioadmin` credentials. Change
+  `S3_ACCESS_KEY`/`S3_SECRET_KEY` (and reconsider the bind) before
+  exposing this beyond your own machine.
