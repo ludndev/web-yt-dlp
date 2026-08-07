@@ -96,18 +96,47 @@ full list with defaults). Nothing is required to get started locally.
 
 | Variable | Default | Purpose |
 |---|---|---|
+| `PUBLIC_URL` | *(empty)* | The URL the **browser** uses to reach this app, if different from `http://localhost:8080` - e.g. behind a Cloudflare Tunnel or another reverse proxy. Fills in the default for the next three variables; see [Running behind a tunnel/reverse proxy](#running-behind-a-tunnelreverse-proxy) |
 | `REDIS_URL` | `redis://redis:6379/0` | Broker + task-state store |
 | `S3_ENDPOINT_URL` | `http://rustfs:9000` | S3 endpoint the backend/worker use internally |
-| `S3_PUBLIC_ENDPOINT_URL` | `http://localhost:8080` | S3 endpoint used only to *sign* the download link handed to the browser - must be reachable from wherever the browser runs. In docker-compose this is nginx (`/storage`, see [How it works](#how-it-works)), not RustFS directly. Defaults to `S3_ENDPOINT_URL` if unset |
+| `S3_PUBLIC_ENDPOINT_URL` | *(empty → `PUBLIC_URL` → `http://localhost:8080`)* | S3 endpoint used only to *sign* the download link handed to the browser - must be reachable from wherever the browser runs. In docker-compose this is nginx (`/storage`, see [How it works](#how-it-works)), not RustFS directly |
 | `S3_BUCKET` | `storage` | Bucket for finished downloads. Also the `/storage` path segment browsers request through nginx - see `nginx/nginx.conf` if you ever rename it |
 | `S3_ACCESS_KEY` / `S3_SECRET_KEY` | `rustfsadmin` / `rustfsadmin` | Storage credentials |
 | `S3_PRESIGNED_URL_EXPIRY` | `86400` | Seconds a download *link* stays valid - the underlying object is **not** deleted when this expires, see [Security notes](#security-notes) |
 | `DOWNLOAD_DIR` | `/data/downloads` | Local scratch space before upload |
 | `MAX_FILE_SIZE` | `2147483648` (2GB) | Max accepted download size, `0` = unlimited |
 | `TELEGRAM_BOT_TOKEN` / `TELEGRAM_CHAT_ID` | *(empty)* | Optional; notifications stay disabled until both are set |
-| `CORS_ORIGINS` | `http://localhost:3000,http://localhost:8080` | Comma-separated origins allowed to call the API. `:8080` covers nginx (same-origin in practice); `:3000` covers running the frontend dev server directly against a locally-run backend |
+| `CORS_ORIGINS` | *(empty → `http://localhost:3000,http://localhost:8080` + `PUBLIC_URL` if set)* | Comma-separated origins allowed to call the API |
+| `NEXT_PUBLIC_API_URL` | *(empty → `PUBLIC_URL` → `http://localhost:8080`)* | Base URL the **browser** uses to reach the API (baked into the frontend at build time) |
 | `DOWNLOAD_RATE_LIMIT` | `10` | Max `POST /api/download` requests per client IP per window, `0` = unlimited |
 | `DOWNLOAD_RATE_LIMIT_WINDOW_SECONDS` | `60` | Window size (seconds) for the rate limit above |
+
+### Running behind a tunnel/reverse proxy
+
+By default everything assumes the browser and the server are the same
+machine (`http://localhost:8080`). If you're reaching this app through a
+Cloudflare Tunnel, another reverse proxy, or just a domain pointed at the
+server, the browser needs your actual public URL instead - otherwise its
+API calls and S3 download links try to hit `localhost` on the *browser's*
+machine, which isn't the server at all.
+
+Set one variable in `.env`:
+
+```bash
+PUBLIC_URL=https://downloads.example.com
+```
+
+and rebuild/restart (`make up`, which passes `--build` so the frontend
+picks up the new build-time URL). This becomes the default for
+`S3_PUBLIC_ENDPOINT_URL`, `CORS_ORIGINS`, and `NEXT_PUBLIC_API_URL` - no
+need to set those individually unless one of them genuinely needs to
+differ from the others (e.g. the API on a different subdomain than the
+frontend), in which case set that one specifically and it takes
+precedence over `PUBLIC_URL`.
+
+nginx itself needs no configuration for this: it doesn't check the
+incoming `Host` header, so it accepts traffic arriving via any hostname,
+tunnel included.
 
 ### Telegram notifications
 
