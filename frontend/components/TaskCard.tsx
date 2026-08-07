@@ -1,11 +1,12 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 import { AlertCircle, CheckCircle2, ExternalLink, Loader2 } from "lucide-react";
+import { fetchEventSource } from "@microsoft/fetch-event-source";
 
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Progress } from "@/components/ui/progress";
-import { streamUrl, type TaskStatus } from "@/lib/api";
+import { buildAuthHeaders, streamUrl, type TaskStatus } from "@/lib/api";
 
 const STATUS_LABELS: Record<TaskStatus["status"], string> = {
   pending: "Queued",
@@ -34,36 +35,46 @@ const MAX_CONSECUTIVE_ERRORS = 5;
 export function TaskCard({ taskId, url, preview }: TaskCardProps) {
   const [task, setTask] = useState<TaskStatus | null>(null);
   const [connectionError, setConnectionError] = useState(false);
-  const sourceRef = useRef<EventSource | null>(null);
 
   useEffect(() => {
-    const source = new EventSource(streamUrl(taskId));
-    sourceRef.current = source;
+    const abortController = new AbortController();
     let consecutiveErrors = 0;
 
-    source.onmessage = (event) => {
-      consecutiveErrors = 0;
-      setConnectionError(false);
-      const data = JSON.parse(event.data) as TaskStatus & { error?: string };
-      setTask(data as TaskStatus);
-      if (data.status === "done" || data.status === "failed") {
-        source.close();
-      }
-    };
-
-    source.onerror = () => {
-      consecutiveErrors += 1;
-      if (consecutiveErrors >= MAX_CONSECUTIVE_ERRORS) {
-        setConnectionError(true);
-        source.close();
-      }
-      // Otherwise: let EventSource's built-in auto-reconnect run. It only
-      // fires onerror again if the retry itself fails, so this naturally
-      // recovers from brief drops without any action here.
-    };
+    fetchEventSource(streamUrl(taskId), {
+      signal: abortController.signal,
+      headers: buildAuthHeaders(),
+      onopen: async (response) => {
+        if (response.status === 401) {
+          setConnectionError(true);
+          abortController.abort();
+          throw new Error("Unauthorized");
+        }
+        if (!response.ok) {
+          throw new Error(`Unexpected response status ${response.status}`);
+        }
+      },
+      onmessage(event) {
+        consecutiveErrors = 0;
+        setConnectionError(false);
+        const data = JSON.parse(event.data) as TaskStatus & { error?: string };
+        setTask(data as TaskStatus);
+        if (data.status === "done" || data.status === "failed") {
+          abortController.abort();
+        }
+      },
+      onerror() {
+        consecutiveErrors += 1;
+        if (consecutiveErrors >= MAX_CONSECUTIVE_ERRORS) {
+          setConnectionError(true);
+          abortController.abort();
+        }
+      },
+    }).catch(() => {
+      // Connection errors are surfaced through the existing state.
+    });
 
     return () => {
-      source.close();
+      abortController.abort();
     };
   }, [taskId]);
 

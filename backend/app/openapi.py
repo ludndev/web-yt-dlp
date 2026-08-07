@@ -37,8 +37,8 @@ OPENAPI_SPEC = {
         "version": "1.0.0",
         "description": (
             "Submit a video URL, track its download/upload progress, and "
-            "get back a link to the archived file. No authentication - "
-            "see the project README for why."
+            "get back a link to the archived file. When API_KEY is set, "
+            "clients must send it as the X-API-Key header on API requests."
         ),
     },
     "servers": [{"url": "/api", "description": "Same-origin, behind nginx at /api"}],

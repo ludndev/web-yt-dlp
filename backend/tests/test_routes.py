@@ -46,6 +46,37 @@ def test_create_download_rejects_invalid_url(client):
     assert "error" in res.get_json()
 
 
+def test_api_key_is_required_when_configured(client, mocker, monkeypatch):
+    monkeypatch.setattr(routes.config, "API_KEY", "secret")
+    estimate = mocker.patch("app.routes.estimate_download_size", return_value=1024)
+    preview = mocker.patch(
+        "app.routes.get_video_metadata",
+        return_value={"title": "Example video", "estimated_size": 1024},
+    )
+    enqueue = mocker.patch("app.routes.enqueue_download", return_value="task-123")
+
+    unauthorized = client.post(
+        "/api/download", json={"url": "https://example.com/v", "notify_telegram": False}
+    )
+
+    assert unauthorized.status_code == 401
+    assert unauthorized.get_json()["error"] == "Unauthorized."
+    estimate.assert_not_called()
+    preview.assert_not_called()
+    enqueue.assert_not_called()
+
+    authorized = client.post(
+        "/api/download",
+        json={"url": "https://example.com/v", "notify_telegram": False},
+        headers={"X-API-Key": "secret"},
+    )
+
+    assert authorized.status_code == 202
+    estimate.assert_called_once_with("https://example.com/v", routes.DOWNLOAD_FORMAT_SPEC)
+    preview.assert_called_once_with("https://example.com/v", routes.DOWNLOAD_FORMAT_SPEC)
+    enqueue.assert_called_once_with("https://example.com/v", False, None)
+
+
 def test_create_download_enqueues_task(client, mocker):
     estimate = mocker.patch("app.routes.estimate_download_size", return_value=1024)
     mocker.patch(

@@ -67,6 +67,7 @@ class Config:
     # --- Download worker ---
     DOWNLOAD_DIR = os.environ.get("DOWNLOAD_DIR", "/data/downloads")
     MAX_FILE_SIZE = _int(os.environ.get("MAX_FILE_SIZE"), 2 * 1024 ** 3)  # 2GB
+    API_KEY = os.environ.get("API_KEY", "").strip()
 
     # --- Telegram (optional) ---
     TELEGRAM_BOT_TOKEN = os.environ.get("TELEGRAM_BOT_TOKEN", "").strip()

@@ -37,6 +37,18 @@ def health():
     return jsonify({"status": "ok"})
 
 
+@api_bp.before_request
+def require_api_key():
+    if request.method == "OPTIONS" or not config.API_KEY:
+        return None
+
+    provided_key = request.headers.get("X-API-Key", "")
+    if provided_key != config.API_KEY:
+        return jsonify({"error": "Unauthorized."}), 401
+
+    return None
+
+
 @api_bp.get("/openapi.json")
 def openapi_spec():
     """Static OpenAPI spec backing the Swagger UI at /api/docs."""
