@@ -12,6 +12,7 @@ from app.openapi import OPENAPI_SPEC
 from app.progress import get_task, is_terminal
 from app.tasks import enqueue_download
 from app.validators import InvalidURLError, validate_video_url
+from app.utils import get_video_metadata
 
 logger = logging.getLogger(__name__)
 
@@ -72,7 +73,12 @@ def create_download():
         return jsonify({"error": str(exc)}), 400
 
     task_id = enqueue_download(url, notify_telegram)
-    return jsonify({"task_id": task_id}), 202
+    preview = get_video_metadata(url)
+
+    return jsonify({
+        "task_id": task_id,
+        "preview": preview,
+    }), 202
 
 
 @api_bp.get("/status/<task_id>")
