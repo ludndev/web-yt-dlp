@@ -11,6 +11,7 @@ const STORAGE_KEY = "web-yt-dlp:tasks";
 interface StoredTask {
   taskId: string;
   url: string;
+  preview?: any;
 }
 
 export default function Home() {
@@ -30,9 +31,9 @@ export default function Home() {
     }
   }, []);
 
-  function addTask(taskId: string, url: string) {
+  function addTask(taskId: string, url: string, preview?: any) {
     setTasks((prev) => {
-      const next = [{ taskId, url }, ...prev].slice(0, 20);
+      const next = [{ taskId, url, preview }, ...prev].slice(0, 20);
       try {
         localStorage.setItem(STORAGE_KEY, JSON.stringify(next));
       } catch {

@@ -11,7 +11,7 @@ import { createDownload } from "@/lib/api";
 
 interface DownloadFormProps {
   telegramEnabled: boolean;
-  onTaskCreated: (taskId: string, url: string) => void;
+  onTaskCreated: (taskId: string, url: string, preview?: any) => void;
 }
 
 export function DownloadForm({ telegramEnabled, onTaskCreated }: DownloadFormProps) {
@@ -31,8 +31,8 @@ export function DownloadForm({ telegramEnabled, onTaskCreated }: DownloadFormPro
 
     setSubmitting(true);
     try {
-      const { task_id } = await createDownload(url.trim(), notifyTelegram);
-      onTaskCreated(task_id, url.trim());
+      const { task_id, preview } = await createDownload(url.trim(), notifyTelegram);
+      onTaskCreated(task_id, url.trim(), preview);
       setUrl("");
     } catch (err) {
       setError(err instanceof Error ? err.message : "Something went wrong.");

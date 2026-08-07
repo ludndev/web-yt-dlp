@@ -25,7 +25,7 @@ export async function getConfig(): Promise<AppConfig> {
 export async function createDownload(
   url: string,
   notifyTelegram: boolean
-): Promise<{ task_id: string }> {
+): Promise<{ task_id: string; preview: any }> {
   const res = await fetch(`${API_URL}/api/download`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },

@@ -54,7 +54,9 @@ def test_create_download_enqueues_task(client, mocker):
     )
 
     assert res.status_code == 202
-    assert res.get_json() == {"task_id": "task-123"}
+    body = res.get_json()
+    assert body["task_id"] == "task-123"
+    assert "preview" in body
     enqueue.assert_called_once_with("https://example.com/v", False)
 
 
