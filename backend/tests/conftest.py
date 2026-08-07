@@ -1,4 +1,5 @@
 import os
+import socket
 import sys
 
 os.environ.setdefault("REDIS_URL", "redis://localhost:6379/15")
@@ -21,6 +22,18 @@ def fake_redis(monkeypatch):
     fake = fakeredis.FakeStrictRedis(decode_responses=True)
     monkeypatch.setattr(progress_module, "redis_client", fake)
     yield fake
+
+
+@pytest.fixture(autouse=True)
+def mock_public_dns(mocker):
+    """validate_video_url() does a real DNS lookup to block SSRF against
+    internal addresses. Default it to resolving anywhere as a public IP so
+    tests don't depend on network access; tests that care about the SSRF
+    check itself override this within their own body."""
+    mocker.patch(
+        "app.validators.socket.getaddrinfo",
+        return_value=[(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("93.184.216.34", 0))],
+    )
 
 
 @pytest.fixture

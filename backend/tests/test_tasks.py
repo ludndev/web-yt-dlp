@@ -39,6 +39,29 @@ class FailingYDL(FakeYDL):
         raise RuntimeError("video unavailable")
 
 
+class OversizedYDL(FakeYDL):
+    """Simulates a download that keeps growing past MAX_FILE_SIZE without
+    yt-dlp's own `max_filesize` catching it (e.g. chunked transfer with no
+    upfront Content-Length) - the progress hook itself must abort it."""
+
+    def download(self, urls):
+        for hook in self.opts.get("progress_hooks", []):
+            hook({"status": "downloading", "downloaded_bytes": 10 ** 12, "total_bytes": None})
+
+
+def test_progress_hook_raises_when_max_file_size_exceeded(monkeypatch):
+    monkeypatch.setattr(tasks.config, "MAX_FILE_SIZE", 100)
+    task_id = "hook-oversized"
+    progress.create_task(task_id, url="https://example.com/v", notify_telegram=False)
+    hook = tasks._make_progress_hook(task_id)
+
+    try:
+        hook({"status": "downloading", "downloaded_bytes": 200, "total_bytes": 1000})
+        assert False, "expected MaxFileSizeExceededError"
+    except tasks.MaxFileSizeExceededError:
+        pass
+
+
 def _patch_common(mocker, monkeypatch, tmp_path, ydl_class):
     monkeypatch.setattr(tasks.config, "DOWNLOAD_DIR", str(tmp_path))
     mocker.patch("app.tasks.yt_dlp.YoutubeDL", ydl_class)
@@ -113,6 +136,21 @@ def test_download_and_upload_without_telegram_does_not_notify(mocker, monkeypatc
     tasks.download_and_upload(task_id=task_id, url="https://example.com/v", notify_telegram=False)
 
     notify_delay.assert_not_called()
+
+
+def test_download_and_upload_aborts_when_size_exceeds_max(mocker, monkeypatch, tmp_path):
+    _patch_common(mocker, monkeypatch, tmp_path, OversizedYDL)
+    monkeypatch.setattr(tasks.config, "MAX_FILE_SIZE", 1024)
+
+    task_id = "task-oversized"
+    progress.create_task(task_id, url="https://example.com/v", notify_telegram=False)
+
+    tasks.download_and_upload(task_id=task_id, url="https://example.com/v", notify_telegram=False)
+
+    state = progress.get_task(task_id)
+    assert state["status"] == progress.STATUS_FAILED
+    assert "exceeded the maximum allowed size" in state["error"]
+    assert not os.path.exists(os.path.join(str(tmp_path), task_id))
 
 
 def test_enqueue_download_creates_task_record_and_dispatches(mocker):

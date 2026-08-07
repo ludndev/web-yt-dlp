@@ -140,10 +140,35 @@ npm run dev
   reaching yt-dlp; yt-dlp is only ever invoked through its Python API
   (`YoutubeDL(...).download(...)`), never a shell command, so there's no
   command-injection surface from the URL.
+- **SSRF**: yt-dlp's generic extractor will treat any URL whose response
+  doesn't look like HTML as a direct media file — pointed at an internal
+  service, this app would happily download and re-upload it, handing the
+  requester a signed link to read the response back. `validate_video_url`
+  resolves the hostname and rejects anything that maps to a
+  private/loopback/link-local/reserved address (including the cloud
+  metadata IP `169.254.169.254`). This is a mitigation, not a complete
+  guarantee: it doesn't protect against DNS rebinding (the name resolving
+  differently between this check and the worker's own request) or
+  SSRF-via-redirect. Closing that fully needs an egress allowlist/proxy at
+  the network level, which is out of scope for this app's code.
+- `MAX_FILE_SIZE` is enforced from the progress hook (checked against
+  bytes actually written), not just yt-dlp's built-in `max_filesize`
+  option, since the latter only checks a known `Content-Length` up front
+  and doesn't catch chunked/fragmented (e.g. HLS) downloads.
 - S3 and Telegram credentials are read only from environment variables,
-  never logged, and never returned to the frontend.
+  never logged, and never returned to the frontend. Telegram error
+  logging redacts the bot token, which `requests` exceptions would
+  otherwise embed (it's part of the request URL).
 - Uploaded object keys are namespaced by a server-generated task id and
   only the file's basename is used, as defense in depth against
   path-like filenames.
 - Local downloaded files are always removed after the task finishes,
-  success or failure, via a `finally` block.
+  success or failure, via a `finally` block. Known gap: if a worker
+  process is killed outright (OOM, `docker kill`, host crash) mid-task,
+  its task directory is orphaned on disk — there's no periodic reaper.
+  For long-running deployments, consider a cron/Celery-beat job that
+  clears subdirectories of `DOWNLOAD_DIR` older than the task TTL.
+- Each open SSE connection (`/api/stream/<id>`) holds one gunicorn thread
+  for its whole lifetime (a blocking poll loop, not async I/O) — size
+  `--threads` in `backend/Dockerfile` to the deployment's expected number
+  of concurrent viewers.

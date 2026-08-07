@@ -18,6 +18,18 @@ _API_URL = "https://api.telegram.org/bot{token}/sendMessage"
 _REQUEST_TIMEOUT_SECONDS = 10
 
 
+def _redact_token(text: str) -> str:
+    """Strip the bot token out of a message before logging it.
+
+    The token is part of the request URL, so `requests` exceptions
+    (connection errors, HTTP errors, ...) embed it in their message -
+    logging them as-is would put a live credential in the logs.
+    """
+    if config.TELEGRAM_BOT_TOKEN:
+        text = text.replace(config.TELEGRAM_BOT_TOKEN, "***REDACTED***")
+    return text
+
+
 def send_message(text: str) -> bool:
     """Best-effort send of `text` to the configured chat.
 
@@ -35,8 +47,8 @@ def send_message(text: str) -> bool:
         )
         response.raise_for_status()
         return True
-    except requests.RequestException:
-        logger.exception("Failed to send Telegram notification")
+    except requests.RequestException as exc:
+        logger.error("Failed to send Telegram notification: %s", _redact_token(str(exc)))
         return False
 
 

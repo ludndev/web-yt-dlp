@@ -22,6 +22,15 @@ logger = logging.getLogger(__name__)
 _PROGRESS_UPDATE_INTERVAL_SECONDS = 1.0
 
 
+class MaxFileSizeExceededError(Exception):
+    """Raised from a progress hook to abort a download that grew past
+    MAX_FILE_SIZE. yt-dlp's own `max_filesize` option only checks a
+    known Content-Length up front, so it never fires for chunked/gzipped
+    responses or fragmented (e.g. HLS) downloads - this hard-stops those
+    cases too, since downloaded_bytes reflects bytes actually written
+    regardless of transfer encoding."""
+
+
 def _task_download_dir(task_id: str) -> str:
     return os.path.join(config.DOWNLOAD_DIR, task_id)
 
@@ -35,16 +44,21 @@ def _make_progress_hook(task_id: str):
     state = {"last_update": 0.0}
 
     def hook(d: dict) -> None:
-        now = time.monotonic()
         status = d.get("status")
 
         if status == "downloading":
+            downloaded = d.get("downloaded_bytes") or 0
+            if config.MAX_FILE_SIZE and config.MAX_FILE_SIZE > 0 and downloaded > config.MAX_FILE_SIZE:
+                raise MaxFileSizeExceededError(
+                    f"Download exceeded the maximum allowed size of {config.MAX_FILE_SIZE} bytes."
+                )
+
+            now = time.monotonic()
             if now - state["last_update"] < _PROGRESS_UPDATE_INTERVAL_SECONDS:
                 return
             state["last_update"] = now
 
             total = d.get("total_bytes") or d.get("total_bytes_estimate")
-            downloaded = d.get("downloaded_bytes") or 0
             percent = round((downloaded / total) * 100, 1) if total else 0
 
             progress.update_task(
@@ -94,7 +108,6 @@ def download_and_upload(self, task_id: str, url: str, notify_telegram: bool) -> 
     always removes the local file/directory, even on error.
     """
     task_dir = _task_download_dir(task_id)
-    os.makedirs(task_dir, exist_ok=True)
 
     ydl_opts = {
         "outtmpl": os.path.join(task_dir, "%(title).200B [%(id)s].%(ext)s"),
@@ -114,6 +127,7 @@ def download_and_upload(self, task_id: str, url: str, notify_telegram: bool) -> 
     download_url = ""
 
     try:
+        os.makedirs(task_dir, exist_ok=True)
         progress.update_task(task_id, status=progress.STATUS_DOWNLOADING, percent=0)
 
         with yt_dlp.YoutubeDL(ydl_opts) as ydl:
