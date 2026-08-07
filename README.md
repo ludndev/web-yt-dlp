@@ -1,0 +1,149 @@
+# web-yt-dlp
+
+A small self-hosted web app for downloading videos (YouTube and anything
+else [`yt-dlp`](https://github.com/yt-dlp/yt-dlp) supports), with live
+progress, automatic archiving to S3-compatible object storage, and
+optional Telegram notifications. No authentication — designed to run on
+your own trusted network/server.
+
+## How it works
+
+```
+ Browser                Flask API              Celery worker            Redis                S3 / MinIO         Telegram
+   │  POST /api/download    │                         │                    │                       │                  │
+   ├───────────────────────►│  validate URL           │                    │                       │                  │
+   │                        ├────────────────────────►│ create task record │                       │                  │
+   │  202 {task_id}         │                         ├───────────────────►│                       │                  │
+   │◄───────────────────────┤                         │                    │                       │                  │
+   │                        │                         │ yt-dlp download    │                       │                  │
+   │  GET /api/stream/:id   │                         │ (progress_hooks)   │                       │                  │
+   ├───────────────────────►│  poll task record        ├───────────────────►│                       │                  │
+   │  SSE: status/%/speed   │◄────────────────────────┤                    │                       │                  │
+   │◄───────────────────────┤                         │ upload to bucket   │                       │                  │
+   │                        │                         ├─────────────────────────────────────────────►│                  │
+   │                        │                         │ delete local file  │                       │                  │
+   │                        │                         │ notify (optional)  │                       │                  │
+   │                        │                         ├─────────────────────────────────────────────────────────────────►│
+   │  SSE: done + link      │                         │                    │                       │                  │
+   │◄───────────────────────┤                         │                    │                       │                  │
+```
+
+1. The browser posts a URL to the Flask API, which validates it and
+   enqueues a Celery task, returning a `task_id` immediately.
+2. A Celery worker downloads the video via yt-dlp's Python API (never a
+   shell), reporting progress through `progress_hooks` into a Redis hash.
+3. The frontend opens a Server-Sent Events (SSE) connection and renders
+   live status/percent/speed/ETA.
+4. On completion the worker uploads the file to the configured S3-compatible
+   bucket, deletes the local copy (always, even on failure), and — if
+   requested — fires a best-effort Telegram notification.
+5. The frontend shows a signed download link once the task reaches `done`.
+
+## Stack
+
+- **Backend**: Flask + Celery + Redis (broker and task-state store)
+- **Downloader**: `yt-dlp`, run only inside Celery workers
+- **Storage**: any S3-compatible endpoint via `boto3` (MinIO by default,
+  also works with Cloudflare R2, Hetzner Object Storage, AWS S3, ...)
+- **Frontend**: Next.js (App Router) + Tailwind CSS + shadcn/ui-style components
+- **Notifications**: Telegram Bot API (optional)
+
+## Quickstart
+
+Requires Docker and Docker Compose.
+
+```bash
+make up
+```
+
+This copies `.env.example` to `.env` (if missing), builds all images, and
+starts everything:
+
+- Frontend: http://localhost:3000
+- Backend API: http://localhost:8000
+- MinIO console: http://localhost:9001 (`minioadmin` / `minioadmin` by default)
+
+The `downloads` bucket is created automatically on first start — nothing
+to configure. Paste a video URL in the frontend and go.
+
+Other commands:
+
+```bash
+make help     # list all commands
+make logs     # follow logs for every service
+make test     # run the backend test suite
+make lint     # lint backend (ruff) and frontend (next lint)
+make down     # stop everything
+make clean    # stop, remove volumes, and delete local build artifacts
+```
+
+## Configuration
+
+All configuration is via environment variables (see `.env.example` for the
+full list with defaults). Nothing is required to get started locally.
+
+| Variable | Default | Purpose |
+|---|---|---|
+| `REDIS_URL` | `redis://redis:6379/0` | Broker + task-state store |
+| `S3_ENDPOINT_URL` | `http://minio:9000` | Any S3-compatible endpoint |
+| `S3_BUCKET` | `downloads` | Bucket for finished downloads |
+| `S3_ACCESS_KEY` / `S3_SECRET_KEY` | `minioadmin` / `minioadmin` | Storage credentials |
+| `S3_PRESIGNED_URL_EXPIRY` | `86400` | Seconds a download link stays valid |
+| `DOWNLOAD_DIR` | `/data/downloads` | Local scratch space before upload |
+| `MAX_FILE_SIZE` | `2147483648` (2GB) | Max accepted download size, `0` = unlimited |
+| `TELEGRAM_BOT_TOKEN` / `TELEGRAM_CHAT_ID` | *(empty)* | Optional; notifications stay disabled until both are set |
+| `CORS_ORIGINS` | `http://localhost:3000` | Comma-separated origins allowed to call the API |
+
+### Telegram notifications
+
+Leave `TELEGRAM_BOT_TOKEN` and `TELEGRAM_CHAT_ID` empty to disable the
+feature entirely — the frontend hides the toggle (via `GET /api/config`)
+and the backend never attempts to send anything. When both are set, users
+can opt in per-download; sending happens in its own Celery task and never
+blocks or fails the main download/upload flow (errors are logged, not
+raised).
+
+## API
+
+| Endpoint | Description |
+|---|---|
+| `POST /api/download` | `{ "url": "...", "notify_telegram": false }` → `202 { "task_id": "..." }` |
+| `GET /api/status/<task_id>` | Current task state as JSON |
+| `GET /api/stream/<task_id>` | Server-Sent Events stream of task state until `done`/`failed` |
+| `GET /api/config` | Non-secret config the frontend needs (e.g. is Telegram enabled) |
+| `GET /api/health` | Liveness check |
+
+Task states: `pending` → `downloading` → `uploading` → `done` / `failed`.
+
+## Development
+
+Backend (outside Docker):
+
+```bash
+cd backend
+pip install -r requirements-dev.txt
+python -m pytest -v          # tests (Redis/yt-dlp/boto3/Telegram all mocked, no infra needed)
+FLASK_APP=wsgi.py flask run  # requires a running Redis + MinIO
+```
+
+Frontend:
+
+```bash
+cd frontend
+npm install
+npm run dev
+```
+
+## Security notes
+
+- Submitted URLs are validated to be plain `http(s)` links before ever
+  reaching yt-dlp; yt-dlp is only ever invoked through its Python API
+  (`YoutubeDL(...).download(...)`), never a shell command, so there's no
+  command-injection surface from the URL.
+- S3 and Telegram credentials are read only from environment variables,
+  never logged, and never returned to the frontend.
+- Uploaded object keys are namespaced by a server-generated task id and
+  only the file's basename is used, as defense in depth against
+  path-like filenames.
+- Local downloaded files are always removed after the task finishes,
+  success or failure, via a `finally` block.
