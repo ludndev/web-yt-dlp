@@ -32,15 +32,18 @@ class Config:
     # The endpoint used only to *sign* presigned URLs handed to the browser.
     # This is deliberately separate from S3_ENDPOINT_URL: in docker-compose,
     # the worker/backend talk to S3 over the internal Docker network
-    # (`http://minio:9000`), but that hostname doesn't resolve from the
+    # (`http://rustfs:9000`), but that hostname doesn't resolve from the
     # browser. Rewriting the host on an already-signed URL breaks SigV4
     # (the Host header is part of the signature), so a second client bound
     # to the public-facing endpoint is required. Defaults to
     # S3_ENDPOINT_URL for non-Docker setups where both are the same.
     S3_PUBLIC_ENDPOINT_URL = os.environ.get("S3_PUBLIC_ENDPOINT_URL", "").strip() or None
-    S3_BUCKET = os.environ.get("S3_BUCKET", "downloads")
-    S3_ACCESS_KEY = os.environ.get("S3_ACCESS_KEY", "minioadmin")
-    S3_SECRET_KEY = os.environ.get("S3_SECRET_KEY", "minioadmin")
+    # Also the "/storage" path segment browsers request through nginx (see
+    # nginx/nginx.conf) - that location forwards to the storage backend
+    # with no rewriting, so this name and that path must match.
+    S3_BUCKET = os.environ.get("S3_BUCKET", "storage")
+    S3_ACCESS_KEY = os.environ.get("S3_ACCESS_KEY", "rustfsadmin")
+    S3_SECRET_KEY = os.environ.get("S3_SECRET_KEY", "rustfsadmin")
     S3_REGION = os.environ.get("S3_REGION", "us-east-1")
     S3_USE_PATH_STYLE = _bool(os.environ.get("S3_USE_PATH_STYLE"), True)
     S3_PRESIGNED_URL_EXPIRY = _int(os.environ.get("S3_PRESIGNED_URL_EXPIRY"), 86400)
@@ -59,7 +62,11 @@ class Config:
 
     # --- Flask ---
     SECRET_KEY = os.environ.get("SECRET_KEY", "dev-secret-key")
-    CORS_ORIGINS = os.environ.get("CORS_ORIGINS", "http://localhost:3000")
+    # :8080 covers docker-compose's nginx entry point; :3000 covers running
+    # the frontend dev server directly against a locally-run backend.
+    CORS_ORIGINS = os.environ.get(
+        "CORS_ORIGINS", "http://localhost:3000,http://localhost:8080"
+    )
 
     # --- Task bookkeeping ---
     TASK_TTL_SECONDS = _int(os.environ.get("TASK_TTL_SECONDS"), 24 * 3600)

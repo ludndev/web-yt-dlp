@@ -8,6 +8,7 @@ from flask import Blueprint, Response, jsonify, request, stream_with_context
 
 from app.config import config
 from app.extensions import redis_client
+from app.openapi import OPENAPI_SPEC
 from app.progress import get_task, is_terminal
 from app.tasks import enqueue_download
 from app.validators import InvalidURLError, validate_video_url
@@ -33,6 +34,12 @@ _SSE_MAX_DURATION_SECONDS = 6 * 3600
 @api_bp.get("/health")
 def health():
     return jsonify({"status": "ok"})
+
+
+@api_bp.get("/openapi.json")
+def openapi_spec():
+    """Static OpenAPI spec backing the Swagger UI at /api/docs."""
+    return jsonify(OPENAPI_SPEC)
 
 
 @api_bp.get("/config")
@@ -123,12 +130,15 @@ def stream_status(task_id: str):
 def _client_ip() -> str:
     """Best-effort client IP for rate limiting.
 
-    Deliberately uses only the direct socket peer (`request.remote_addr`),
-    not `X-Forwarded-For` - this app has no reverse-proxy configuration of
-    its own, and trusting a client-suppliable header for rate limiting
-    would let anyone bypass the limit by sending a fresh value each time.
-    Deployments that do sit behind a proxy should have that proxy enforce
-    its own limits/`ProxyFix` if they want this to key off the real client.
+    Just reads `request.remote_addr`. In docker-compose this app is only
+    ever reached through nginx (its own port isn't published to the
+    host), and `ProxyFix(x_for=1)` in the app factory rewrites
+    `remote_addr` from nginx's forwarded header for exactly that one
+    trusted hop - so this still resolves to the real client IP rather
+    than nginx's container IP, without trusting an arbitrary
+    client-suppliable header. A deployment that exposes this app
+    directly (no nginx in front) falls back to the literal socket peer,
+    which is also correct for that case.
     """
     return request.remote_addr or "unknown"
 

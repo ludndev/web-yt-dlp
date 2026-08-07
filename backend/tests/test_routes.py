@@ -11,6 +11,21 @@ def test_health(client):
     assert res.get_json() == {"status": "ok"}
 
 
+def test_openapi_spec_is_served_and_covers_all_routes(client):
+    res = client.get("/api/openapi.json")
+    assert res.status_code == 200
+    spec = res.get_json()
+    assert spec["openapi"].startswith("3.")
+    for path in ["/health", "/config", "/download", "/status/{task_id}", "/stream/{task_id}"]:
+        assert path in spec["paths"]
+
+
+def test_swagger_ui_is_mounted(client):
+    res = client.get("/api/docs/")
+    assert res.status_code == 200
+    assert b"swagger" in res.data.lower()
+
+
 def test_get_config_reflects_telegram_state(client):
     config.TELEGRAM_BOT_TOKEN = ""
     config.TELEGRAM_CHAT_ID = ""
@@ -94,6 +109,34 @@ def test_create_download_rate_limit_keyed_per_ip(client, mocker, monkeypatch):
 
     assert res_a.status_code == 202
     assert res_b.status_code == 202
+
+
+def test_rate_limit_keys_off_forwarded_ip_behind_nginx(client, mocker, monkeypatch):
+    """In docker-compose, every request's real peer is nginx's container
+    IP - ProxyFix(x_for=1) must rewrite remote_addr from X-Forwarded-For
+    for exactly that one hop, or the rate limit would key off nginx
+    itself and one client's downloads would throttle every other client."""
+    monkeypatch.setattr(routes.config, "DOWNLOAD_RATE_LIMIT", 1)
+    mocker.patch("app.routes.enqueue_download", return_value="task-x")
+
+    def post_as(nginx_peer_ip, forwarded_for):
+        return client.post(
+            "/api/download",
+            json={"url": "https://example.com/v"},
+            environ_overrides={"REMOTE_ADDR": nginx_peer_ip},
+            headers={"X-Forwarded-For": forwarded_for},
+        )
+
+    # Same simulated nginx peer IP for both, different real clients behind
+    # it via X-Forwarded-For - both should get their own quota.
+    res_a = post_as("172.20.0.5", "203.0.113.10")
+    res_b = post_as("172.20.0.5", "203.0.113.20")
+    assert res_a.status_code == 202
+    assert res_b.status_code == 202
+
+    # A second request from the *same* forwarded client now hits the limit.
+    res_a_again = post_as("172.20.0.5", "203.0.113.10")
+    assert res_a_again.status_code == 429
 
 
 def test_get_status_unknown_task_returns_404(client):

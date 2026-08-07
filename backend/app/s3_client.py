@@ -1,5 +1,6 @@
-"""S3-compatible object storage client (works with MinIO, Cloudflare R2,
-Hetzner Object Storage, AWS S3, ...) via a configurable boto3 endpoint.
+"""S3-compatible object storage client (works with RustFS, MinIO,
+Cloudflare R2, Hetzner Object Storage, AWS S3, ...) via a configurable
+boto3 endpoint.
 """
 
 import logging
@@ -30,7 +31,7 @@ def get_public_client():
 
     This must be a distinct client from `get_client()`: SigV4 presigning
     signs the request's Host header, so a URL signed against an
-    internal-only hostname (e.g. Docker Compose's `minio:9000`) cannot be
+    internal-only hostname (e.g. Docker Compose's `rustfs:9000`) cannot be
     rewritten to a browser-reachable host afterwards without invalidating
     the signature. Falls back to S3_ENDPOINT_URL when
     S3_PUBLIC_ENDPOINT_URL isn't set (e.g. non-Docker setups where the

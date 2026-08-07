@@ -79,10 +79,10 @@ def test_build_object_key_strips_directories():
 def test_generate_presigned_url_signs_against_public_endpoint(mocker, monkeypatch):
     """The link handed to the browser must be signed against the
     public-facing endpoint, not the internal one the worker uses to talk
-    to S3 - those can differ (e.g. docker-compose's `minio:9000` vs
+    to S3 - those can differ (e.g. docker-compose's `rustfs:9000` vs
     `localhost:9000`), and SigV4 signs the Host header, so a URL signed
     against the wrong host can't just be string-rewritten afterwards."""
-    monkeypatch.setattr(s3_client.config, "S3_ENDPOINT_URL", "http://minio:9000")
+    monkeypatch.setattr(s3_client.config, "S3_ENDPOINT_URL", "http://rustfs:9000")
     monkeypatch.setattr(s3_client.config, "S3_PUBLIC_ENDPOINT_URL", "http://localhost:9000")
 
     build_client = mocker.patch("app.s3_client._build_client")
@@ -90,7 +90,7 @@ def test_generate_presigned_url_signs_against_public_endpoint(mocker, monkeypatc
     s3_client.get_client()
     s3_client.get_public_client()
 
-    build_client.assert_any_call("http://minio:9000")
+    build_client.assert_any_call("http://rustfs:9000")
     build_client.assert_any_call("http://localhost:9000")
 
 

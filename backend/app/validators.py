@@ -10,7 +10,7 @@ option-like string into the pipeline.
 We also block requests to private/loopback/link-local addresses. Without
 this, yt-dlp's generic extractor happily treats *any* URL whose response
 doesn't look like HTML as a direct media file: pointed at an internal
-service (e.g. the cloud metadata endpoint, or MinIO/Redis on the docker
+service (e.g. the cloud metadata endpoint, or RustFS/Redis on the docker
 network), it would download that response and upload it to the public
 bucket, handing the attacker a signed link to read it back - an
 unauthenticated SSRF-to-exfiltration path. This check is a mitigation,
