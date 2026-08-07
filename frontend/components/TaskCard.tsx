@@ -1,0 +1,103 @@
+"use client";
+
+import { useEffect, useRef, useState } from "react";
+import { AlertCircle, CheckCircle2, ExternalLink, Loader2 } from "lucide-react";
+
+import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { Progress } from "@/components/ui/progress";
+import { streamUrl, type TaskStatus } from "@/lib/api";
+
+const STATUS_LABELS: Record<TaskStatus["status"], string> = {
+  pending: "Queued",
+  downloading: "Downloading",
+  uploading: "Uploading",
+  done: "Done",
+  failed: "Failed",
+};
+
+interface TaskCardProps {
+  taskId: string;
+  url: string;
+}
+
+export function TaskCard({ taskId, url }: TaskCardProps) {
+  const [task, setTask] = useState<TaskStatus | null>(null);
+  const [connectionError, setConnectionError] = useState(false);
+  const sourceRef = useRef<EventSource | null>(null);
+
+  useEffect(() => {
+    const source = new EventSource(streamUrl(taskId));
+    sourceRef.current = source;
+
+    source.onmessage = (event) => {
+      const data = JSON.parse(event.data) as TaskStatus & { error?: string };
+      setTask(data as TaskStatus);
+      if (data.status === "done" || data.status === "failed") {
+        source.close();
+      }
+    };
+
+    source.onerror = () => {
+      setConnectionError(true);
+      source.close();
+    };
+
+    return () => {
+      source.close();
+    };
+  }, [taskId]);
+
+  const status = task?.status ?? "pending";
+  const percent = task?.percent ?? 0;
+  const isTerminal = status === "done" || status === "failed";
+
+  return (
+    <Card>
+      <CardHeader>
+        <CardTitle className="flex items-center justify-between gap-2 text-base">
+          <span className="truncate" title={url}>
+            {url}
+          </span>
+          <StatusIcon status={status} />
+        </CardTitle>
+      </CardHeader>
+      <CardContent className="flex flex-col gap-3">
+        <Progress value={isTerminal ? 100 : percent} />
+
+        <div className="flex items-center justify-between text-sm text-muted-foreground">
+          <span>{STATUS_LABELS[status]}</span>
+          <span>
+            {status === "downloading" && task
+              ? [task.speed, task.eta ? `ETA ${task.eta}` : ""].filter(Boolean).join(" · ")
+              : `${percent}%`}
+          </span>
+        </div>
+
+        {connectionError && !isTerminal && (
+          <p className="text-sm text-destructive">Lost connection to the server.</p>
+        )}
+
+        {status === "failed" && task?.error && (
+          <p className="text-sm text-destructive">{task.error}</p>
+        )}
+
+        {status === "done" && task?.download_url && (
+          <a
+            href={task.download_url}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="inline-flex items-center gap-1 text-sm font-medium text-primary underline underline-offset-4"
+          >
+            Download file <ExternalLink className="h-3.5 w-3.5" />
+          </a>
+        )}
+      </CardContent>
+    </Card>
+  );
+}
+
+function StatusIcon({ status }: { status: TaskStatus["status"] }) {
+  if (status === "done") return <CheckCircle2 className="h-5 w-5 shrink-0 text-primary" />;
+  if (status === "failed") return <AlertCircle className="h-5 w-5 shrink-0 text-destructive" />;
+  return <Loader2 className="h-5 w-5 shrink-0 animate-spin text-muted-foreground" />;
+}
